@@ -148,6 +148,8 @@ export class WorkerOffscreenCanvasSendPipe extends WorkerSenderPipe implements C
     }
 
     private renderer: BaseCanvasVideoRenderer
+    private lastReportedWidth: number = 0
+    private lastReportedHeight: number = 0
 
     static readonly baseType = "workerinput"
     static readonly type = "canvas"
@@ -179,6 +181,11 @@ export class WorkerOffscreenCanvasSendPipe extends WorkerSenderPipe implements C
 
     setCanvasSize(width: number, height: number): void {
         this.renderer.setCanvasSize(width, height)
+        if (width > 0 && height > 0 && (width !== this.lastReportedWidth || height !== this.lastReportedHeight)) {
+            this.lastReportedWidth = width
+            this.lastReportedHeight = height
+            this.getBase().onWorkerMessage({ videoSize: [width, height] })
+        }
     }
 
     commitFrame(): void {

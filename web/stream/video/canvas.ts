@@ -116,8 +116,27 @@ export class BaseCanvasVideoRenderer implements CanvasRenderer {
             error: "otherContextInUse"
         }
     }
+    protected updateVideoSize(width: number, height: number): boolean {
+        if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+            return false
+        }
+        if (this.videoSize && this.videoSize[0] === width && this.videoSize[1] === height) {
+            return false
+        }
+        this.videoSize = [width, height]
+        if (this.canvas && "dispatchEvent" in this.canvas && typeof this.canvas.dispatchEvent === "function") {
+            try {
+                this.canvas.dispatchEvent(new Event("resize"))
+            } catch {
+                // OffscreenCanvas in some environments may not support Event construction/dispatch
+            }
+        }
+        return true
+    }
+
     setCanvasSize(width: number, height: number): void {
-        if (this.canvas && !this.isTransferred) {
+        this.updateVideoSize(width, height)
+        if (this.canvas && !this.isTransferred && (this.canvas.width !== width || this.canvas.height !== height)) {
             this.canvas.width = width
             this.canvas.height = height
         }
@@ -131,9 +150,9 @@ export class BaseCanvasVideoRenderer implements CanvasRenderer {
     }
 
     async setup(setup: VideoRendererSetup): Promise<void> {
-        this.videoSize = [setup.width, setup.height]
-
-        this.setCanvasSize(setup.width, setup.height)
+        if (!this.isTransferred || !this.videoSize) {
+            this.setCanvasSize(setup.width, setup.height)
+        }
     }
 
     cleanup(): void { }
@@ -170,6 +189,10 @@ export class BaseCanvasVideoRenderer implements CanvasRenderer {
         }
 
         return getStreamRectCorrected(this.canvas.getBoundingClientRect(), this.videoSize)
+    }
+
+    getStreamSize(): [number, number] | null {
+        return this.videoSize ? [this.videoSize[0], this.videoSize[1]] : null
     }
 
     getBase(): Pipe | null {

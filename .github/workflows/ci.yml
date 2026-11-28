@@ -106,6 +106,7 @@ jobs:
         mv target/${{ matrix.target }}/release/web-server${{ matrix.app-suffix }} web-server${{ matrix.app-suffix }}
 
         npm ci
+        npm test
         npm run build
         mv dist static
   

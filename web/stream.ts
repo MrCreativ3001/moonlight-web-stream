@@ -12,6 +12,21 @@ import { requestKeyboardLock } from "./iframe"
 import "./polyfill/index"
 import { KeyboardModeChangeEvent, likelyHasNativeOnScreenKeyboard, ScreenKeyboard, ScreenKeyboardListener, TextEvent } from "./keyboard"
 import { InfoEvent, Stream, StreamCapabilities } from "./stream/index"
+import {
+    buildDprMediaQuery,
+    computeNativeStreamRect,
+    createViewportProbe,
+    DevicePixelMeasurement,
+    extractDevicePixelSize,
+    getCssViewportSize,
+    isNativeOneToOneActive,
+    measureViewportDevicePixels,
+    normalizePixelRatio,
+    ResizeObserverEntryLike,
+    resolveCrispImageRendering,
+    resolveInitialNativeStreamTarget,
+    resolveObservedDevicePixelSize,
+} from "./stream/display_scaling"
 import { defaultStreamInputConfig, MouseMode, ScreenKeyboardSetVisibleEvent, StreamInputConfig } from "./stream/input"
 import { emptyKeyModifiers } from "./stream/keyboard"
 import { LogMessageType } from "./stream/log"
@@ -94,7 +109,8 @@ async function startApp() {
     uniffiSetLogger(new CustomUniffiLogger(), LogLevel.Debug)
 
     // Start and Mount App
-    const app = new ViewerApp(api, hostId, appId, bootstrapRole.role, parseSettingsFromQuery(queryParams))
+    const initialViewport = await measureViewportDevicePixels(document, window)
+    const app = new ViewerApp(api, hostId, appId, bootstrapRole.role, parseSettingsFromQuery(queryParams), initialViewport)
     app.mount(rootElement);
 
     (window as any)["app"] = app
@@ -185,7 +201,34 @@ class ViewerApp implements Component {
 
     private hasShownFullscreenEscapeWarning = false
 
-    constructor(api: Api, hostId: number, appId: number, bootstrapRole: DetailedRole, options?: Partial<Settings>) {
+    private isNativeMode: boolean = false
+    private nativeOneToOneActive: boolean = false
+    private isUnmounted: boolean = false
+    private nativeScalingInitialized: boolean = false
+    private observedDevicePixelWidth: number = 0
+    private observedDevicePixelHeight: number = 0
+    private observedDevicePixelDpr: number | null = null
+    private viewportProbe: HTMLDivElement | null = null
+    private devicePixelObserver: ResizeObserver | null = null
+    private dprMediaQuery: MediaQueryList | null = null
+    private dprChangeListener: (() => void) | null = null
+    private nativeSyncRaf: number = 0
+    private lastNativeSurfaceKey: string = ""
+    private readonly boundScheduleNativeSurfaceSync = () => this.scheduleNativeSurfaceSync()
+    private readonly boundNativeStreamInfo = (event: InfoEvent) => {
+        if (event.detail.type == "connectionComplete") {
+            this.syncNativeSurface()
+        }
+    }
+
+    constructor(
+        api: Api,
+        hostId: number,
+        appId: number,
+        bootstrapRole: DetailedRole,
+        options?: Partial<Settings>,
+        initialViewport?: DevicePixelMeasurement,
+    ) {
         this.api = api
 
         const defaultSettings = getLocalStreamSettings(bootstrapRole.default_settings)
@@ -243,13 +286,55 @@ class ViewerApp implements Component {
         // Configure stream
         this.previousMouseMode = this.inputConfig.mouseMode
 
-        const browserWidth = Math.max(document.documentElement.clientWidth || 0, window.innerWidth || 0)
-        const browserHeight = Math.max(document.documentElement.clientHeight || 0, window.innerHeight || 0)
+        this.isNativeMode = settings.videoSize == "native"
+        if (
+            initialViewport &&
+            initialViewport.dpr !== null &&
+            initialViewport.width > 0 &&
+            initialViewport.height > 0
+        ) {
+            this.observedDevicePixelWidth = initialViewport.width
+            this.observedDevicePixelHeight = initialViewport.height
+            this.observedDevicePixelDpr = initialViewport.dpr
+        }
+        this.viewportProbe = createViewportProbe(document)
+        const cssViewport = getCssViewportSize(document, window, this.viewportProbe)
+        const physicalViewport = resolveObservedDevicePixelSize(
+            this.observedDevicePixelWidth,
+            this.observedDevicePixelHeight,
+            this.observedDevicePixelDpr,
+            window.devicePixelRatio,
+            cssViewport.width,
+            cssViewport.height,
+        )
 
         this.autoEnterFullscreenOnStart = settings.enterFullscreenOnStreamStart
         this.toggleFullscreenWithKeybind = settings.toggleFullscreenWithKeybind
 
-        this.stream = new Stream(this.api, hostId, appId, settings, [browserWidth, browserHeight], bootstrapRole.permissions)
+        const initialStreamTarget = resolveInitialNativeStreamTarget({
+            isNativeMode: this.isNativeMode,
+            enterFullscreenOnStreamStart: this.autoEnterFullscreenOnStart,
+            isFullscreen: this.isFullscreen(),
+            fullscreenEnabled: Boolean(document.fullscreenEnabled),
+            physicalViewportWidth: physicalViewport.width,
+            physicalViewportHeight: physicalViewport.height,
+            viewportCssWidth: cssViewport.width,
+            viewportCssHeight: cssViewport.height,
+            screenCssWidth: window.screen?.width ?? 0,
+            screenCssHeight: window.screen?.height ?? 0,
+            devicePixelRatio: window.devicePixelRatio,
+            userAgent: navigator.userAgent,
+        })
+
+        this.stream = new Stream(
+            this.api,
+            hostId,
+            appId,
+            settings,
+            [initialStreamTarget.width, initialStreamTarget.height],
+            bootstrapRole.permissions,
+        )
+        this.initNativeScaling()
         this.startStream(settings)
 
         // Configure input
@@ -661,11 +746,16 @@ class ViewerApp implements Component {
                     const orientation = screen.orientation
 
                     if ("lock" in orientation && typeof orientation.lock == "function") {
-                        await orientation.lock("landscape")
+                        const [streamWidth, streamHeight] = this.getEffectiveStreamSize()
+                        const targetOrientation =
+                            streamWidth > 0 && streamHeight > 0 && streamWidth < streamHeight
+                                ? "portrait"
+                                : "landscape"
+                        await orientation.lock(targetOrientation)
                     }
                 }
             } catch (e) {
-                console.warn("failed to set orientation to landscape", e)
+                console.warn("failed to lock screen orientation", e)
             }
         } else {
             console.warn("root element not found")
@@ -804,6 +894,7 @@ class ViewerApp implements Component {
         this.keyboardHeight = event.detail.keyboardHeight
 
         this.updateVideoOffset()
+        this.scheduleNativeSurfaceSync()
     }
 
     private updateVideoOffset() {
@@ -820,7 +911,7 @@ class ViewerApp implements Component {
         const cursor = this.stream.getInput().getLocalCursorState()
 
         let offset = this.getVideoCenterOffset(visibleTop, visibleBottom)
-        if (cursor.visible) {
+        if (cursor.visible && !this.nativeOneToOneActive) {
             offset = this.getVideoOffsetWithCursor(cursor.y, streamRect.height, offset, visibleTop, visibleBottom)
         }
 
@@ -877,6 +968,180 @@ class ViewerApp implements Component {
             "--stream-video-height",
             `${height}px`,
         )
+        this.scheduleNativeSurfaceSync()
+    }
+
+    private getEffectiveStreamSize(): [number, number] {
+        const rendererSize = this.stream.getVideoRenderer()?.getStreamSize?.()
+        if (rendererSize && rendererSize[0] > 0 && rendererSize[1] > 0) {
+            return rendererSize
+        }
+
+        const inputSize = this.stream.getInput().getStreamSize()
+        if (inputSize[0] > 0 && inputSize[1] > 0) {
+            return inputSize
+        }
+
+        return this.stream.getStreamerSize()
+    }
+
+    private scheduleNativeSurfaceSync() {
+        if (this.isUnmounted || this.nativeSyncRaf !== 0) {
+            return
+        }
+        this.nativeSyncRaf = window.requestAnimationFrame(() => {
+            this.nativeSyncRaf = 0
+            this.syncNativeSurface()
+        })
+    }
+
+    private observeViewportTarget(target: Element) {
+        if (!this.devicePixelObserver) {
+            return
+        }
+        try {
+            this.devicePixelObserver.unobserve(target)
+        } catch {
+            // Ignore unobserve errors
+        }
+        try {
+            this.devicePixelObserver.observe(target, { box: "device-pixel-content-box" })
+        } catch {
+            try {
+                this.devicePixelObserver.observe(target)
+            } catch {
+                // Ignore observer setup errors on unsupported platforms
+            }
+        }
+    }
+
+    private initNativeScaling() {
+        if (this.nativeScalingInitialized) {
+            return
+        }
+        this.nativeScalingInitialized = true
+        if (!this.viewportProbe) {
+            this.viewportProbe = createViewportProbe(document)
+        }
+        const observeTarget = this.viewportProbe ?? document.documentElement
+
+        if (typeof ResizeObserver === "function" && observeTarget) {
+            this.devicePixelObserver = new ResizeObserver(entries => {
+                if (this.isUnmounted || !Array.isArray(entries)) {
+                    return
+                }
+                const dpr = normalizePixelRatio(window.devicePixelRatio)
+                for (const entry of entries) {
+                    const size = extractDevicePixelSize(entry as ResizeObserverEntryLike, dpr)
+                    if (size.width > 0 && size.height > 0) {
+                        this.observedDevicePixelWidth = size.width
+                        this.observedDevicePixelHeight = size.height
+                        this.observedDevicePixelDpr = dpr
+                        this.scheduleNativeSurfaceSync()
+                    }
+                }
+            })
+
+            this.observeViewportTarget(observeTarget)
+        }
+
+        const watchDpr = () => {
+            if (this.dprMediaQuery && this.dprChangeListener) {
+                try {
+                    this.dprMediaQuery.removeEventListener("change", this.dprChangeListener)
+                } catch {
+                    // Ignore legacy MediaQueryList removal errors
+                }
+            }
+            if (typeof window.matchMedia === "function") {
+                this.dprMediaQuery = window.matchMedia(buildDprMediaQuery(window.devicePixelRatio))
+                this.dprChangeListener = () => {
+                    watchDpr()
+                    if (observeTarget) {
+                        this.observeViewportTarget(observeTarget)
+                    }
+                    this.scheduleNativeSurfaceSync()
+                }
+                try {
+                    this.dprMediaQuery.addEventListener("change", this.dprChangeListener)
+                } catch {
+                    // Ignore legacy MediaQueryList listener errors
+                }
+            }
+        }
+        watchDpr()
+
+        window.addEventListener("resize", this.boundScheduleNativeSurfaceSync)
+        window.visualViewport?.addEventListener("resize", this.boundScheduleNativeSurfaceSync)
+        window.visualViewport?.addEventListener("scroll", this.boundScheduleNativeSurfaceSync)
+        this.div.addEventListener("loadedmetadata", this.boundScheduleNativeSurfaceSync, true)
+        this.div.addEventListener("resize", this.boundScheduleNativeSurfaceSync, true)
+        this.stream.addInfoListener(this.boundNativeStreamInfo)
+
+        this.syncNativeSurface()
+    }
+
+    private syncNativeSurface() {
+        if (this.isUnmounted) {
+            return
+        }
+        const root = document.documentElement
+        if (!root) {
+            return
+        }
+
+        const dpr = normalizePixelRatio(window.devicePixelRatio)
+        const cssViewport = getCssViewportSize(document, window, this.viewportProbe)
+        const physicalViewport = resolveObservedDevicePixelSize(
+            this.observedDevicePixelWidth,
+            this.observedDevicePixelHeight,
+            this.observedDevicePixelDpr,
+            dpr,
+            cssViewport.width,
+            cssViewport.height,
+        )
+        const videoRenderer = this.stream.getVideoRenderer()
+        const rendererSize = videoRenderer?.getStreamSize?.()
+        if (rendererSize && rendererSize[0] > 0 && rendererSize[1] > 0) {
+            this.stream.getInput().setStreamSize(rendererSize)
+        }
+        const [streamWidth, streamHeight] = this.getEffectiveStreamSize()
+        const vv = window.visualViewport
+        const active = Boolean(videoRenderer) && isNativeOneToOneActive({
+            isNativeMode: this.isNativeMode,
+            keyboardHeight: this.keyboardHeight,
+            isKeyboardVisible: this.screenKeyboard.isVisible(),
+            visualViewportScale: vv?.scale ?? 1,
+            viewportCssHeight: cssViewport.height,
+            visualViewportCssHeight: vv?.height ?? 0,
+            visualViewportOffsetTop: vv?.offsetTop ?? 0,
+            visualViewportOffsetLeft: vv?.offsetLeft ?? 0,
+            streamWidth,
+            streamHeight,
+            physicalWidth: physicalViewport.width,
+            physicalHeight: physicalViewport.height,
+        })
+
+        this.nativeOneToOneActive = active
+        if (active) {
+            const rendering = resolveCrispImageRendering(navigator.userAgent)
+            const widthCss = `${streamWidth / dpr}px`
+            const heightCss = `${streamHeight / dpr}px`
+            const stateKey = `1:${widthCss}:${heightCss}:${rendering}`
+            if (this.lastNativeSurfaceKey !== stateKey) {
+                this.lastNativeSurfaceKey = stateKey
+                root.style.setProperty("--stream-1to1-width", widthCss)
+                root.style.setProperty("--stream-1to1-height", heightCss)
+                root.style.setProperty("--stream-1to1-rendering", rendering)
+                root.classList.add("native-1to1")
+            }
+        } else if (this.lastNativeSurfaceKey !== "0") {
+            this.lastNativeSurfaceKey = "0"
+            root.classList.remove("native-1to1")
+            root.style.removeProperty("--stream-1to1-width")
+            root.style.removeProperty("--stream-1to1-height")
+            root.style.removeProperty("--stream-1to1-rendering")
+        }
     }
 
     getScreenKeyboard(): ScreenKeyboard {
@@ -884,15 +1149,83 @@ class ViewerApp implements Component {
     }
 
     mount(parent: HTMLElement): void {
+        this.isUnmounted = false
+        this.initNativeScaling()
         parent.appendChild(this.div)
         parent.appendChild(this.screenKeyboard.getElement())
+        this.syncNativeSurface()
     }
     unmount(parent: HTMLElement): void {
+        this.isUnmounted = true
+        this.nativeScalingInitialized = false
+        if (this.nativeSyncRaf !== 0) {
+            window.cancelAnimationFrame(this.nativeSyncRaf)
+            this.nativeSyncRaf = 0
+        }
+        if (this.devicePixelObserver) {
+            this.devicePixelObserver.disconnect()
+            this.devicePixelObserver = null
+        }
+        if (this.viewportProbe && this.viewportProbe.parentNode) {
+            this.viewportProbe.parentNode.removeChild(this.viewportProbe)
+            this.viewportProbe = null
+        }
+        if (this.dprMediaQuery && this.dprChangeListener) {
+            try {
+                this.dprMediaQuery.removeEventListener("change", this.dprChangeListener)
+            } catch {
+                // Ignore legacy MediaQueryList removal errors
+            }
+            this.dprMediaQuery = null
+            this.dprChangeListener = null
+        }
+        window.removeEventListener("resize", this.boundScheduleNativeSurfaceSync)
+        window.visualViewport?.removeEventListener("resize", this.boundScheduleNativeSurfaceSync)
+        window.visualViewport?.removeEventListener("scroll", this.boundScheduleNativeSurfaceSync)
+        this.div.removeEventListener("loadedmetadata", this.boundScheduleNativeSurfaceSync, true)
+        this.div.removeEventListener("resize", this.boundScheduleNativeSurfaceSync, true)
+        this.stream.removeInfoListener(this.boundNativeStreamInfo)
+
+        const root = document.documentElement
+        if (root) {
+            root.classList.remove("native-1to1")
+            root.style.removeProperty("--stream-1to1-width")
+            root.style.removeProperty("--stream-1to1-height")
+            root.style.removeProperty("--stream-1to1-rendering")
+        }
+        this.nativeOneToOneActive = false
+        this.lastNativeSurfaceKey = ""
+
         parent.removeChild(this.div)
         parent.removeChild(this.screenKeyboard.getElement())
     }
 
     getStreamRect(): DOMRect {
+        if (this.nativeOneToOneActive && this.stream.getVideoRenderer()) {
+            const [streamWidth, streamHeight] = this.getEffectiveStreamSize()
+            if (streamWidth > 0 && streamHeight > 0) {
+                const dpr = normalizePixelRatio(window.devicePixelRatio)
+                const cssViewport = getCssViewportSize(document, window, this.viewportProbe)
+                const physicalViewport = resolveObservedDevicePixelSize(
+                    this.observedDevicePixelWidth,
+                    this.observedDevicePixelHeight,
+                    this.observedDevicePixelDpr,
+                    dpr,
+                    cssViewport.width,
+                    cssViewport.height,
+                )
+                return computeNativeStreamRect({
+                    streamWidth,
+                    streamHeight,
+                    devicePixelRatio: dpr,
+                    viewportCssWidth: cssViewport.width,
+                    viewportCssHeight: cssViewport.height,
+                    physicalWidth: physicalViewport.width,
+                    physicalHeight: physicalViewport.height,
+                })
+            }
+        }
+
         // The bounding rect of the videoElement or canvasElement can be bigger than the actual video
         // -> We need to correct for this when sending positions, else positions are wrong
         return this.stream.getVideoRenderer()?.getStreamRect() ?? new DOMRect()

@@ -23,6 +23,8 @@ export interface VideoRenderer extends Component, Pipe {
     onUserInteraction(): void
     /// Don't work inside a worker
     getStreamRect(): DOMRect
+    /// Optional: Return current decoded/configured video dimensions [width, height]
+    getStreamSize?(): [number, number] | null
 
     /// Don't work inside a worker
     mount(parent: HTMLElement): void

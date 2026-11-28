@@ -17,7 +17,8 @@ export type WorkerMessage =
     { data: Uint8Array } |
     { videoData: VideoDecodeUnit } |
     // Canvas stuff
-    { canvas: OffscreenCanvas }
+    { canvas: OffscreenCanvas } |
+    { videoSize: [number, number] }
 
 export type ToMainMessage =
     { checkSupport: PipeInfo } |

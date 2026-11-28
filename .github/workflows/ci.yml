@@ -69,6 +69,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # Run web tests
+      - name: Test web
+        run: npm test
+
       # Build the npm project
       - name: Build web
         run: npm run build

@@ -1,5 +1,6 @@
 import { Component } from "./index"
 import { ERROR_IMAGE, INFO_IMAGE, WARN_IMAGE } from "../resources/index"
+import { formatErrorEventMessage } from "../util"
 import { ListComponent } from "./list"
 
 type NotificationLevel = "error" | "warn" | "info"
@@ -15,7 +16,13 @@ if (notificationListElement) {
 let alertedNotificationListNotFound = false
 
 export function showNotification(message: string, level: NotificationLevel = "error", errorObject?: any) {
-    console.error(message, errorObject)
+    if (level == "info") {
+        console.info(message, errorObject)
+    } else if (level == "warn") {
+        console.warn(message, errorObject)
+    } else {
+        console.error(message, errorObject)
+    }
 
     if (!notificationListElement) {
         if (!alertedNotificationListNotFound) {
@@ -31,7 +38,7 @@ export function showNotification(message: string, level: NotificationLevel = "er
         error = new NotificationComponent(message, ERROR_IMAGE)
     } else if (level == "warn") {
         error = new NotificationComponent(message, WARN_IMAGE)
-    } else if (level = "info") {
+    } else if (level == "info") {
         error = new NotificationComponent(message, INFO_IMAGE)
     } else {
         error = new NotificationComponent(`Unknown notification level (\"${level}\") for message: ${message}`, ERROR_IMAGE)
@@ -45,10 +52,18 @@ export function showNotification(message: string, level: NotificationLevel = "er
 }
 
 function handleError(event: ErrorEvent) {
-    showNotification(`${event.error}`, "error", event)
+    const message = formatErrorEventMessage(event.error, event.message)
+    if (message == null) {
+        return
+    }
+    showNotification(message, "error", event)
 }
 function handleRejection(event: PromiseRejectionEvent) {
-    showNotification(`${event.reason}`, "error", event)
+    const message = formatErrorEventMessage(event.reason)
+    if (message == null) {
+        return
+    }
+    showNotification(message, "error", event)
 }
 
 window.addEventListener("error", handleError)

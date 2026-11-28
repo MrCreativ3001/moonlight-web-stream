@@ -17,6 +17,8 @@ import { querySupportedDataVideoCodecs, selectVideoPipeline, VideoPipelineOption
 import { StreamPermissions } from "../api_bindings"
 import { selectAudioPipeline } from "./audio/pipeline"
 import { MicrophonePipe } from "./audio/microphone_pipe"
+import { toEvenDimension } from "./display_scaling"
+import defaultSettings from "../default_settings"
 import { showNotification } from "../component/notification"
 
 export type ExecutionEnvironment = {
@@ -58,7 +60,15 @@ export function getStreamerSize(settings: Settings, viewerScreenSize: [number, n
         width = viewerScreenSize[0]
         height = viewerScreenSize[1]
     }
-    return [width, height]
+    const evenWidth = toEvenDimension(width)
+    const evenHeight = toEvenDimension(height)
+    if (evenWidth < 2 || evenHeight < 2) {
+        return [
+            toEvenDimension(defaultSettings.videoSizeCustom.width) || 1920,
+            toEvenDimension(defaultSettings.videoSizeCustom.height) || 1080,
+        ]
+    }
+    return [evenWidth, evenHeight]
 }
 
 function getVideoCodecHint(settings: Settings): VideoFormats {

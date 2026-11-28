@@ -147,6 +147,9 @@ export class VideoElementRenderer implements TrackVideoRenderer, VideoRenderer {
 
         return getStreamRectCorrected(this.videoElement.getBoundingClientRect(), effectiveSize)
     }
+    getStreamSize(): [number, number] | null {
+        return this.getEffectiveVideoSize()
+    }
 
     getBase(): Pipe | null {
         return null
@@ -268,6 +271,9 @@ export class UrlVideoElementRenderer implements UrlVideoRenderer, VideoRenderer 
         }
 
         return getStreamRectCorrected(this.videoElement.getBoundingClientRect(), effectiveSize)
+    }
+    getStreamSize(): [number, number] | null {
+        return this.getEffectiveVideoSize()
     }
 
     getBase(): Pipe | null {

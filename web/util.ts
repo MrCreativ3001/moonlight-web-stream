@@ -92,3 +92,71 @@ export function uniffiMillisUntil(until: bigint): number {
         return Number(waitTime) / 1_000_000
     }
 }
+
+export function isBenignResizeObserverError(message: string | null | undefined): boolean {
+    return typeof message === "string" && message.includes("ResizeObserver loop")
+}
+
+export function formatErrorEventMessage(error: unknown, message?: string | null): string | null {
+    const fallbackMessage = typeof message === "string" ? message.trim() : ""
+    if (isBenignResizeObserverError(fallbackMessage)) {
+        return null
+    }
+
+    if (error != null) {
+        if (error instanceof Error) {
+            if (isBenignResizeObserverError(error.message)) {
+                return null
+            }
+            const formatted = error.message ? `${error.name || "Error"}: ${error.message}` : `${error.name || "Error"}`
+            const trimmed = formatted.trim()
+            if (trimmed.length > 0) {
+                return trimmed
+            }
+        } else if (typeof error === "string") {
+            if (isBenignResizeObserverError(error)) {
+                return null
+            }
+            const trimmed = error.trim()
+            if (trimmed.length > 0) {
+                return trimmed
+            }
+        } else if (typeof error === "object") {
+            const maybeMessage = "message" in error && typeof (error as { message?: unknown }).message === "string"
+                ? ((error as { message: string }).message).trim()
+                : ""
+            if (isBenignResizeObserverError(maybeMessage)) {
+                return null
+            }
+            if (maybeMessage.length > 0) {
+                return maybeMessage
+            }
+            if (fallbackMessage.length > 0) {
+                return fallbackMessage
+            }
+            try {
+                const json = JSON.stringify(error)
+                if (typeof json === "string" && json !== "{}" && json.trim().length > 0) {
+                    return json
+                }
+            } catch {
+                // Ignore circular or non-serializable objects
+            }
+            try {
+                const str = String(error).trim()
+                if (str.length > 0 && str !== "[object Object]") {
+                    return str
+                }
+            } catch {
+                // Ignore null-prototype objects without toString/valueOf
+            }
+        } else {
+            const str = String(error).trim()
+            if (str.length > 0) {
+                return str
+            }
+        }
+    }
+
+    return fallbackMessage.length > 0 ? fallbackMessage : null
+}

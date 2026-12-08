@@ -277,18 +277,6 @@ Environment Variable: `BIND_ADDRESS=0.0.0.0:8080`
 }
 ```
 
-### Default User
-The user id which is selected by default when providing no login.
-Go into the Admin Panel and look for the user id of the user you want to make the default.
-
-```json
-{
-    "web_server": {
-        "default_user_id": 1284358932
-    }
-}
-```
-
 ### Https Certificates
 If enabled the web server will use https with the provided certificate data
 

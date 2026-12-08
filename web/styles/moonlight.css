@@ -34,7 +34,15 @@ body:not(.stream) {
 /* Prevent pull down refresh when Streaming */
 html.stream,
 body.stream {
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
     overscroll-behavior: none !important;
+}
+
+html.native-1to1,
+html.native-1to1 body {
+    background-color: #000000;
 }
 
 h2,
@@ -843,6 +851,7 @@ input[type=number] {
     top: var(--stream-video-middle);
     left: 50%;
     transform: translate(-50%, -50%);
+    transition: none;
     max-width: 100vw;
     max-height: var(--stream-video-height);
     width: auto;
@@ -854,6 +863,18 @@ canvas.video-stream {
     width: 100%;
     height: 100%;
     object-fit: contain;
+}
+
+html.native-1to1 .video-stream {
+    left: 0;
+    top: 0;
+    transform: none;
+    width: var(--stream-1to1-width);
+    height: var(--stream-1to1-height);
+    max-width: none;
+    max-height: none;
+    object-fit: fill;
+    image-rendering: var(--stream-1to1-rendering, pixelated);
 }
 
 .audio-stream {

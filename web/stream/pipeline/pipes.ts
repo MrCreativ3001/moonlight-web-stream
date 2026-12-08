@@ -12,7 +12,7 @@ export function addPipePassthrough(pipe: Pipe, overwrite?: Array<string>) {
         }
         pipeAny[name] = function () {
             const base = pipe.getBase() as any
-            if (base) {
+            if (base && typeof base[name] === "function") {
                 return base[name].apply(base, arguments)
             }
         }
@@ -22,6 +22,7 @@ export function addPipePassthrough(pipe: Pipe, overwrite?: Array<string>) {
     passthrough("cleanup", false)
     passthrough("pollRequestIdr", false)
     passthrough("getStreamRect", false)
+    passthrough("getStreamSize", false)
     passthrough("onUserInteraction", false)
     passthrough("mount", false)
     passthrough("unmount", false)

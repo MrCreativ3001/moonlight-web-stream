@@ -5,6 +5,7 @@ import { areGamepadStatesEqual, ControllerConfig, emptyGamepadState, extractGame
 import { StreamCapabilities } from "./index"
 import { convertToKey, convertToModifiers, emptyKeyModifiers } from "./keyboard"
 import { convertToButton } from "./mouse"
+import { calcNormalizedStreamPosition } from "./display_scaling"
 import { IControlStream } from "./transport/index"
 
 // Normal scrolling multiplier
@@ -97,6 +98,21 @@ export class StreamInput {
 
     getCapabilities(): StreamCapabilities {
         return this.capabilities
+    }
+
+    getStreamSize(): [number, number] {
+        return [this.streamSize[0], this.streamSize[1]]
+    }
+
+    setStreamSize(desktopSize: [number, number]) {
+        if (desktopSize[0] <= 0 || desktopSize[1] <= 0) {
+            return
+        }
+        if (this.streamSize[0] === desktopSize[0] && this.streamSize[1] === desktopSize[1]) {
+            return
+        }
+        this.streamSize = [desktopSize[0], desktopSize[1]]
+        this.clampLocalCursorPosition()
     }
 
     // -- External Event Listeners
@@ -277,6 +293,9 @@ export class StreamInput {
         }))
     }
     sendMouseMoveClientCoordinates(movementX: number, movementY: number, rect: DOMRect) {
+        if (this.streamSize[0] <= 0 || this.streamSize[1] <= 0 || rect.width <= 0 || rect.height <= 0) {
+            return
+        }
         const scaledMovementX = movementX / rect.width * this.streamSize[0];
         const scaledMovementY = movementY / rect.height * this.streamSize[1];
 
@@ -873,14 +892,7 @@ export class StreamInput {
     }
 
     private calcNormalizedPosition(clientX: number, clientY: number, rect: DOMRect): [number, number] | null {
-        const x = (clientX - rect.left) / rect.width
-        const y = (clientY - rect.top) / rect.height
-
-        if (x < 0 || x > 1.0 || y < 0 || y > 1.0) {
-            // invalid touch
-            return null
-        }
-        return [x, y]
+        return calcNormalizedStreamPosition(clientX, clientY, rect)
     }
     private sendTouch(eventType: TouchEventType, touch: Touch, rect: DOMRect) {
         const position = this.calcNormalizedPosition(touch.clientX, touch.clientY, rect)

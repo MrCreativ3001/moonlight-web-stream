@@ -50,6 +50,8 @@ export class OffscreenCanvasRenderer extends BaseCanvasVideoRenderer implements 
     onWorkerMessage(message: WorkerMessage): void {
         if ("videoSetup" in message) {
             this.setup(message.videoSetup)
+        } else if ("videoSize" in message) {
+            this.updateVideoSize(message.videoSize[0], message.videoSize[1])
         }
     }
 

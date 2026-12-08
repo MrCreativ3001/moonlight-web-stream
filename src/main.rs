@@ -97,6 +97,8 @@ async fn main() {
     let guard = init_log(&config);
 
     // Initialize crypto provider
+    // TODO: migrate to another crypto provider
+    #[allow(deprecated)]
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("failed to set ring crypto provider as default");

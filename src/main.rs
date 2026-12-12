@@ -1,4 +1,5 @@
-use crate::{cli::ConfigCommand, config::Config};
+use crate::{app::AppError, cli::ConfigCommand, config::Config};
+use moonlight_common::crypto::rustcrypto;
 use rustls::{
     ServerConfig,
     crypto::CryptoProvider,
@@ -39,8 +40,6 @@ use crate::{
     human_json::preprocess_human_json,
     web::{web_config_js_service, web_service},
 };
-
-// TODO: replace all rustcrypto::CRYPTO_PROVIDER calls with another function, we shouldn't depend on moonlight-common-rust for this
 
 mod api;
 mod app;
@@ -331,6 +330,14 @@ async fn start(config: Config) -> Result<(), anyhow::Error> {
     } else {
         server.bind(bind_address)?.run().await?;
     }
+
+    Ok(())
+}
+
+fn random_bytes(bytes: &mut [u8]) -> Result<(), AppError> {
+    rustcrypto::CRYPTO_PROVIDER
+        .random_provider
+        .random_bytes(bytes)?;
 
     Ok(())
 }

@@ -1,7 +1,10 @@
-use crate::api::bindings::{
-    DeleteHostQuery, GetHostQuery, GetHostResponse, GetHostsResponse, PatchHostRequest,
-    PostCancelRequest, PostCancelResponse, PostHostRequest, PostHostResponse, PostPairRequest,
-    PostPairResponse1, PostPairResponse2, PostWakeUpRequest, UndetailedHost,
+use crate::{
+    api::bindings::{
+        DeleteHostQuery, GetHostQuery, GetHostResponse, GetHostsResponse, PatchHostRequest,
+        PostCancelRequest, PostCancelResponse, PostHostRequest, PostHostResponse, PostPairRequest,
+        PostPairResponse1, PostPairResponse2, PostWakeUpRequest, UndetailedHost,
+    },
+    random_bytes,
 };
 use actix_web::{
     HttpResponse, delete, get, patch, post,
@@ -9,7 +12,7 @@ use actix_web::{
     web::{Data, Json, Query},
 };
 use futures::future::try_join_all;
-use moonlight_common::{crypto::rustcrypto::CRYPTO_PROVIDER, types::http::pair::PairPin};
+use moonlight_common::types::http::pair::PairPin;
 use tracing::warn;
 
 use crate::{
@@ -156,7 +159,7 @@ async fn pair_host(
 
     let pin = {
         let mut bytes = [0; 4];
-        CRYPTO_PROVIDER.random_provider.random_bytes(&mut bytes)?;
+        random_bytes(&mut bytes)?;
 
         PairPin::new(bytes[0] % 10, bytes[1] % 10, bytes[2] % 10, bytes[3] % 10)
             .expect("failed to generate pin")

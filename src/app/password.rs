@@ -1,7 +1,6 @@
-use moonlight_common::crypto::rustcrypto;
 use pbkdf2::sha2::Sha256;
 
-use crate::app::AppError;
+use crate::{app::AppError, random_bytes};
 
 pub const HASH_ITERATIONS: u32 = 600_000;
 
@@ -31,9 +30,7 @@ impl StoragePassword {
     pub fn new(password: &str) -> Result<Self, AppError> {
         let mut salt = [0u8; 16];
 
-        rustcrypto::CRYPTO_PROVIDER
-            .random_provider
-            .random_bytes(&mut salt)?;
+        random_bytes(&mut salt)?;
 
         let mut hash = [0u8; 32];
 

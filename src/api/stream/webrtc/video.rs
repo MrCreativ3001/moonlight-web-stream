@@ -2,7 +2,6 @@ use std::{collections::HashMap, future::pending, mem::swap, sync::Arc};
 
 use bytes::{Bytes, BytesMut};
 use moonlight_common::{
-    crypto::rustcrypto::CRYPTO_PROVIDER,
     types::video::{SunshineHdrMetadata, VideoFormat, VideoFormats, VideoSetup, frame::VideoFrame},
     webrtc::sdp::Session,
 };
@@ -40,6 +39,7 @@ use webrtc::{
 use crate::{
     api::stream::webrtc::{ext_color_space::ColorSpaceExtension, video::h265::H265Payloader},
     app::AppError,
+    random_bytes,
 };
 
 mod h265;
@@ -106,13 +106,11 @@ impl VideoChannel {
 
         // Create video track
         let mut ssrc = [0; 4];
-        CRYPTO_PROVIDER.random_provider.random_bytes(&mut ssrc)?;
+        random_bytes(&mut ssrc)?;
         let ssrc = SSRC::from_ne_bytes(ssrc);
 
         let mut fec_ssrc = [0; 4];
-        CRYPTO_PROVIDER
-            .random_provider
-            .random_bytes(&mut fec_ssrc)?;
+        random_bytes(&mut fec_ssrc)?;
         let fec_ssrc = SSRC::from_ne_bytes(fec_ssrc);
 
         let payload_type = codec.payload_type;

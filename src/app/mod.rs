@@ -8,12 +8,12 @@ use std::{
 use crate::{
     app::host::AppId,
     config::{Config, ForwardedHeaders},
+    random_bytes,
 };
 use actix_web::{HttpResponse, ResponseError, body::BoxBody, http::StatusCode, web::Bytes};
 use futures::future::try_join_all;
 use futures_concurrency::future::RaceOk;
 use hex::FromHexError;
-use moonlight_common::crypto::rustcrypto;
 use thiserror::Error;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -212,9 +212,7 @@ impl App {
         let mut id = StreamId(0);
         while streams.contains_key(&id) {
             let mut random = [0; _];
-            rustcrypto::CRYPTO_PROVIDER
-                .random_provider
-                .random_bytes(&mut random)?;
+            random_bytes(&mut random)?;
             id = StreamId(u32::from_be_bytes(random));
         }
 

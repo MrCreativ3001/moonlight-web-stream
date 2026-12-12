@@ -9,7 +9,6 @@ use std::{
 use anyhow::anyhow;
 use async_trait::async_trait;
 use futures::future::join_all;
-use moonlight_common::crypto::rustcrypto;
 use tokio::{
     fs, spawn,
     sync::{
@@ -22,23 +21,26 @@ use tokio::{
 };
 use tracing::{debug, error};
 
-use crate::app::{
-    AppError,
-    auth::SessionToken,
-    host::HostId,
-    password::StoragePassword,
-    role::RoleId,
-    storage::{
-        Either, Storage, StorageHost, StorageHostAdd, StorageHostCache, StorageHostModify,
-        StorageHostPairInfo, StorageQueryHosts, StorageRole, StorageRoleAdd,
-        StorageRoleDefaultSettings, StorageRoleModify, StorageRolePermissions, StorageUser,
-        StorageUserAdd, StorageUserModify,
-        json::versions::{
-            Json, V2, V2Host, V2HostCache, V2HostPairInfo, V2UserPassword, V3, V3Role,
-            V3RolePermissions, V3RoleType, V3User, migrate_to_latest,
+use crate::{
+    app::{
+        AppError,
+        auth::SessionToken,
+        host::HostId,
+        password::StoragePassword,
+        role::RoleId,
+        storage::{
+            Either, Storage, StorageHost, StorageHostAdd, StorageHostCache, StorageHostModify,
+            StorageHostPairInfo, StorageQueryHosts, StorageRole, StorageRoleAdd,
+            StorageRoleDefaultSettings, StorageRoleModify, StorageRolePermissions, StorageUser,
+            StorageUserAdd, StorageUserModify,
+            json::versions::{
+                Json, V2, V2Host, V2HostCache, V2HostPairInfo, V2UserPassword, V3, V3Role,
+                V3RolePermissions, V3RoleType, V3User, migrate_to_latest,
+            },
         },
+        user::{RoleType, UserId},
     },
-    user::{RoleType, UserId},
+    random_bytes,
 };
 
 mod serde_helpers;
@@ -336,9 +338,7 @@ fn host_from_json(host_id: HostId, host: &V2Host) -> StorageHost {
 
 fn random_number() -> Result<u32, AppError> {
     let mut id_bytes = [0u8; 4];
-    rustcrypto::CRYPTO_PROVIDER
-        .random_provider
-        .random_bytes(&mut id_bytes)?;
+    random_bytes(&mut id_bytes)?;
     Ok(u32::from_be_bytes(id_bytes))
 }
 

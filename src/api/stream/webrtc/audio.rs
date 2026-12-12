@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use bytes::Bytes;
-use moonlight_common::{
-    crypto::rustcrypto::CRYPTO_PROVIDER, tokio::MoonlightStream, types::audio::AudioFrame,
-};
+use moonlight_common::{tokio::MoonlightStream, types::audio::AudioFrame};
 use rtc::{
     media_stream::MediaStreamTrack,
     rtp::{
@@ -25,7 +23,7 @@ use webrtc::{
     peer_connection::PeerConnection,
 };
 
-use crate::{api::stream::webrtc::opus_codec, app::AppError};
+use crate::{api::stream::webrtc::opus_codec, app::AppError, random_bytes};
 
 // TODO: add audio over unreliable data channels using AudioStream and AudioPayloader
 
@@ -44,7 +42,7 @@ impl AudioChannel {
 
         // Create audio track
         let mut ssrc = [0; 4];
-        CRYPTO_PROVIDER.random_provider.random_bytes(&mut ssrc)?;
+        random_bytes(&mut ssrc)?;
         let ssrc = SSRC::from_ne_bytes(ssrc);
 
         let mut codec = opus_codec();

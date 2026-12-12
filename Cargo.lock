@@ -1743,7 +1743,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "moonlight-common-crypto",
  "moonlight-common-proto",
@@ -1756,7 +1756,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-crypto"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "bytes",
  "moonlight-common-types",
@@ -1767,7 +1767,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-internal"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "hex",
  "pem 4.0.0",
@@ -1778,7 +1778,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-proto"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
@@ -1801,7 +1801,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-rustcrypto"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "aes",
  "aes-gcm",
@@ -1828,7 +1828,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-tokio"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "bytes",
  "moonlight-common-crypto",
@@ -1845,7 +1845,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-types"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "bitflags 2.13.2",
  "bytes",
@@ -1868,7 +1868,7 @@ dependencies = [
 [[package]]
 name = "moonlight-common-webrtc"
 version = "0.1.0"
-source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=e68a838fc85777fe13a68c3692369fabfd5fa0bc#e68a838fc85777fe13a68c3692369fabfd5fa0bc"
+source = "git+https://github.com/MrCreativ3001/moonlight-common-rust.git?rev=990f6005548300715b5b947c83ce6ea20498a1ee#990f6005548300715b5b947c83ce6ea20498a1ee"
 dependencies = [
  "moonlight-common-internal",
  "moonlight-common-types",

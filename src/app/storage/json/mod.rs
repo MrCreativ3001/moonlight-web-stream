@@ -9,7 +9,7 @@ use std::{
 use anyhow::anyhow;
 use async_trait::async_trait;
 use futures::future::join_all;
-use moonlight_common::{crypto::rustcrypto::RustCryptoBackend, http::pair::PairingCryptoBackend};
+use moonlight_common::crypto::rustcrypto;
 use tokio::{
     fs, spawn,
     sync::{
@@ -336,7 +336,9 @@ fn host_from_json(host_id: HostId, host: &V2Host) -> StorageHost {
 
 fn random_number() -> Result<u32, AppError> {
     let mut id_bytes = [0u8; 4];
-    RustCryptoBackend.random_bytes(&mut id_bytes)?;
+    rustcrypto::CRYPTO_PROVIDER
+        .random_provider
+        .random_bytes(&mut id_bytes)?;
     Ok(u32::from_be_bytes(id_bytes))
 }
 

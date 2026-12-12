@@ -1,3 +1,4 @@
+use crate::api::bindings::PairStatus;
 use crate::api::stream::webrtc::audio::AudioChannel;
 use crate::api::stream::webrtc::control::ControlChannel;
 use crate::api::stream::webrtc::ext_color_space::COLOR_SPACE_URI;
@@ -16,17 +17,14 @@ use actix_web::{
     post,
 };
 use async_trait::async_trait;
-use moonlight_common::AppId;
-use moonlight_common::crypto::rustcrypto::RustCryptoBackend;
-use moonlight_common::stream::audio::AudioConfig;
-use moonlight_common::stream::control::ActiveGamepads;
-use moonlight_common::stream::proto::MoonlightStreamSetup;
-use moonlight_common::stream::tokio::MoonlightStream;
-use moonlight_common::stream::video::{
-    ColorRange, ColorSpace, VideoCapabilities, VideoFormat, VideoFormats,
+use moonlight_common::types::app::AppId;
+use moonlight_common::types::audio::AudioConfig;
+use moonlight_common::types::connection::{
+    EncryptionFlags, MoonlightStreamSettings, StreamingConfig,
 };
-use moonlight_common::stream::{
-    AesIv, AesKey, EncryptionFlags, MoonlightStreamSettings, StreamingConfig,
+use moonlight_common::types::control::ActiveGamepads;
+use moonlight_common::types::video::{
+    ColorRange, ColorSpace, VideoCapabilities, VideoFormat, VideoFormats,
 };
 use moonlight_common::webrtc::answer::WebRTCSessionAnswer;
 use moonlight_common::webrtc::header::WebRTCLinkHeader;
@@ -293,9 +291,10 @@ pub async fn webrtc_post(
 
     // Get host
     let mut host = user.host(host_id).await?;
-    let host = host.use_host(&mut user).await?;
+    let mut client = host.use_moonlight_client(&mut user).await?;
 
-    if !host.is_paired().await? {
+    let pair_status = host.is_paired(&mut user).await?;
+    if !matches!(pair_status, PairStatus::Paired) {
         return Err(AppError::HostNotPaired);
     }
 
@@ -492,51 +491,27 @@ pub async fn webrtc_post(
     apply_role_restrictions(&permissions, &mut settings);
 
     // Adjust settings
-    let server_version = host.version().await?;
-    let gfe_version = host.gfe_version().await?;
-    let server_codec_mode_support = host.server_codec_mode_support().await?;
-    settings.adjust_for_server(server_version, &gfe_version, server_codec_mode_support)?;
+    let info = client.server_info().await?;
 
-    // Generate key and iv
-    let aes_key = AesKey::new_random(&RustCryptoBackend)?;
-    let aes_iv = AesIv::new_random(&RustCryptoBackend)?;
+    settings.adjust_for_server(
+        info.app_version,
+        &info.gfe_version,
+        info.server_codec_mode_support,
+    )?;
 
     // Start moonlight stream
     info!(settings = ?settings, "starting stream");
 
-    let apps = host.app_list().await?;
+    let apps = client.app_list().await?;
     let app_title = apps
         .into_iter()
         .find(|app| app.id == app_id)
         .map(|app| app.title);
 
-    let config = host
-        .start_stream(
-            app_id,
-            &settings,
-            aes_key,
-            aes_iv,
-            // TODO: replace with normal `MoonlightStream::launch`
-            MoonlightStreamSetup::launch_query_parameters(),
-        )
+    let moonlight_stream = client
+        .start_stream(settings, VideoCapabilities::default(), app_id)
         .await?;
 
-    info!(config = ?config, "connecting to host");
-
-    let moonlight_stream = match MoonlightStream::connect(
-        config,
-        settings,
-        Arc::new(RustCryptoBackend),
-        VideoCapabilities::default(),
-    )
-    .await
-    {
-        Ok(value) => value,
-        Err(err) => {
-            error!(error = %err, "failed to start stream");
-            return Err(err.into());
-        }
-    };
     let host_features = moonlight_stream.host_features();
 
     // Add audio and video track forwarding

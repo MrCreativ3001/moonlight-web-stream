@@ -13,10 +13,7 @@ use actix_web::{HttpResponse, ResponseError, body::BoxBody, http::StatusCode, we
 use futures::future::try_join_all;
 use futures_concurrency::future::RaceOk;
 use hex::FromHexError;
-use moonlight_common::{
-    crypto::rustcrypto::{RustCryptoBackend, RustCryptoError},
-    http::{client::tokio::TokioClient, pair::PairingCryptoBackend},
-};
+use moonlight_common::crypto::rustcrypto;
 use thiserror::Error;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -97,14 +94,12 @@ pub enum AppError {
     #[error("the authorization header is not a bearer")]
     BadRequest,
     // --
-    #[error("rustcrypto error occured: {0}")]
-    RustCrypto(#[from] RustCryptoError),
     #[error("hex error occured: {0}")]
     Hex(#[from] FromHexError),
     #[error("io error: {0}")]
     Io(#[from] io::Error),
     #[error("moonlight error: {0}")]
-    Moonlight(#[from] moonlight_common::error::Error),
+    Moonlight(#[from] moonlight_common::types::error::Error),
     #[error("failed to parse the given sdp: {0}")]
     WebRTCSdp(#[from] moonlight_common::webrtc::sdp::ParserError),
     #[error("webrtc: {0}")]
@@ -147,7 +142,6 @@ impl ResponseError for AppError {
             Self::SessionTokenNotFound => HttpResponse::new(StatusCode::UNAUTHORIZED),
             Self::Unauthorized => HttpResponse::new(StatusCode::UNAUTHORIZED),
             Self::Forbidden => HttpResponse::new(StatusCode::FORBIDDEN),
-            Self::RustCrypto(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
             Self::HeaderAuthDisabled => HttpResponse::new(StatusCode::UNAUTHORIZED),
             Self::Hex(_) => HttpResponse::new(StatusCode::BAD_REQUEST),
             Self::AuthorizationNotBearer => HttpResponse::new(StatusCode::BAD_REQUEST),
@@ -182,8 +176,6 @@ struct AppInner {
     app_image_cache: RwLock<HashMap<(UserId, HostId, AppId), Bytes>>,
     streams: RwLock<HashMap<StreamId, Stream>>,
 }
-
-pub type RequestClient = TokioClient;
 
 pub struct App {
     inner: Arc<AppInner>,
@@ -220,7 +212,9 @@ impl App {
         let mut id = StreamId(0);
         while streams.contains_key(&id) {
             let mut random = [0; _];
-            RustCryptoBackend.random_bytes(&mut random)?;
+            rustcrypto::CRYPTO_PROVIDER
+                .random_provider
+                .random_bytes(&mut random)?;
             id = StreamId(u32::from_be_bytes(random));
         }
 

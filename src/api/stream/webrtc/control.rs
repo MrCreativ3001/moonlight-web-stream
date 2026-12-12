@@ -4,7 +4,7 @@ use std::time::Duration;
 use actix_web::web::Bytes;
 use bytes::BytesMut;
 use futures::future::pending;
-use moonlight_common::stream::proto::control::packet::{
+use moonlight_common::types::control::packet::{
     ControlPacket, ControlPacketConfig, PacketDirection,
 };
 use rtc::data_channel::RTCDataChannelState;

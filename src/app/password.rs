@@ -1,4 +1,4 @@
-use moonlight_common::{crypto::rustcrypto::RustCryptoBackend, http::pair::PairingCryptoBackend};
+use moonlight_common::crypto::rustcrypto;
 use pbkdf2::sha2::Sha256;
 
 use crate::app::AppError;
@@ -31,7 +31,9 @@ impl StoragePassword {
     pub fn new(password: &str) -> Result<Self, AppError> {
         let mut salt = [0u8; 16];
 
-        RustCryptoBackend.random_bytes(&mut salt)?;
+        rustcrypto::CRYPTO_PROVIDER
+            .random_provider
+            .random_bytes(&mut salt)?;
 
         let mut hash = [0u8; 32];
 

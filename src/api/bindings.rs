@@ -1,8 +1,8 @@
 use std::fmt::{self, Display};
 
-use moonlight_common::{
-    ServerState,
-    stream::video::{ColorSpace, VideoFormats},
+use moonlight_common::types::{
+    server::ServerState,
+    video::{ColorSpace, VideoFormats},
 };
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -107,8 +107,8 @@ pub struct App {
     pub is_hdr_supported: bool,
 }
 
-impl From<moonlight_common::App> for App {
-    fn from(value: moonlight_common::App) -> Self {
+impl From<moonlight_common::types::app::App> for App {
+    fn from(value: moonlight_common::types::app::App) -> Self {
         Self {
             app_id: value.id.0,
             title: value.title,

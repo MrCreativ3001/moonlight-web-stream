@@ -1,10 +1,8 @@
-use moonlight_common::{
-    ServerVersion,
-    stream::{
-        MoonlightStreamSettings,
-        proto::control::packet::{ControlPacketConfig, RawControlPacketType},
-        video::VideoFormats,
-    },
+use moonlight_common::types::{
+    connection::MoonlightStreamSettings,
+    control::packet::{ControlPacketConfig, RawControlPacketType},
+    server::ServerVersion,
+    video::VideoFormats,
 };
 
 use crate::api::bindings::StreamPermissions;

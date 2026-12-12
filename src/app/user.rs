@@ -6,20 +6,14 @@ use std::{
 };
 
 use moonlight_common::{
-    error::Error as MoonlightError,
-    http::{
-        ClientInfo,
-        client::async_client::RequestClient as _,
-        server_info::{ServerInfoEndpoint, ServerInfoRequest},
-    },
+    crypto::rustcrypto, tokio::MoonlightClient, types::error::Error as MoonlightError,
 };
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 use crate::{
     api::bindings::DetailedUser,
     app::{
-        AppError, AppRef, RequestClient,
+        AppError, AppRef,
         auth::{SessionToken, UserAuth},
         host::{Host, HostId},
         password::StoragePassword,
@@ -341,19 +335,14 @@ impl AuthenticatedUser {
 
         let unique_id = self.host_unique_id().await?;
 
-        let client = RequestClient::with_defaults()?;
+        let mut client = MoonlightClient::new(
+            address.clone(),
+            http_port,
+            Some(unique_id),
+            &rustcrypto::CRYPTO_PROVIDER,
+        )?;
 
-        let info = match client
-            .send_http::<ServerInfoEndpoint>(
-                ClientInfo {
-                    uuid: Uuid::new_v4(),
-                    unique_id,
-                },
-                &format!("{}:{}", address, http_port),
-                &ServerInfoRequest {},
-            )
-            .await
-        {
+        let info = match client.server_info().await {
             Ok(info) => info,
             Err(MoonlightError::ConnectionFailed | MoonlightError::ConnectionTimeout) => {
                 return Err(AppError::HostNotFound);

@@ -1,7 +1,7 @@
 use std::fmt;
 
 use hex::FromHexError;
-use moonlight_common::{crypto::rustcrypto::RustCryptoBackend, http::pair::PairingCryptoBackend};
+use moonlight_common::crypto::rustcrypto;
 use serde::{
     Deserialize, Deserializer, Serialize, Serializer,
     de::{self, Visitor},
@@ -24,7 +24,9 @@ impl SessionToken {
     pub fn new() -> Result<Self, AppError> {
         let mut bytes = [0; SESSION_TOKEN_SIZE];
 
-        RustCryptoBackend.random_bytes(&mut bytes)?;
+        rustcrypto::CRYPTO_PROVIDER
+            .random_provider
+            .random_bytes(&mut bytes)?;
 
         Ok(Self(bytes))
     }

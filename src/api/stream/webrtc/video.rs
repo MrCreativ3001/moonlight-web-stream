@@ -2,12 +2,8 @@ use std::{collections::HashMap, future::pending, mem::swap, sync::Arc};
 
 use bytes::{Bytes, BytesMut};
 use moonlight_common::{
-    crypto::rustcrypto::RustCryptoBackend,
-    http::pair::PairingCryptoBackend,
-    stream::{
-        proto::video::frame::OwnedVideoFrame,
-        video::{SunshineHdrMetadata, VideoFormat, VideoFormats, VideoSetup},
-    },
+    crypto::rustcrypto::CRYPTO_PROVIDER,
+    types::video::{SunshineHdrMetadata, VideoFormat, VideoFormats, VideoSetup, frame::VideoFrame},
     webrtc::sdp::Session,
 };
 use rtc::{
@@ -53,7 +49,7 @@ pub enum VideoChannelEvent {
 }
 
 enum Message {
-    Frame(OwnedVideoFrame),
+    Frame(VideoFrame),
     HdrMetadata(Option<SunshineHdrMetadata>),
 }
 
@@ -110,11 +106,13 @@ impl VideoChannel {
 
         // Create video track
         let mut ssrc = [0; 4];
-        RustCryptoBackend.random_bytes(&mut ssrc)?;
+        CRYPTO_PROVIDER.random_provider.random_bytes(&mut ssrc)?;
         let ssrc = SSRC::from_ne_bytes(ssrc);
 
         let mut fec_ssrc = [0; 4];
-        RustCryptoBackend.random_bytes(&mut fec_ssrc)?;
+        CRYPTO_PROVIDER
+            .random_provider
+            .random_bytes(&mut fec_ssrc)?;
         let fec_ssrc = SSRC::from_ne_bytes(fec_ssrc);
 
         let payload_type = codec.payload_type;
@@ -178,14 +176,13 @@ impl VideoChannel {
                 let mut hdr_metadata = None;
 
                 while let Some(message) = frame_receiver.recv().await {
-                    let frame = match message {
+                    let mut frame = match message {
                         Message::HdrMetadata(metadata) => {
                             hdr_metadata = metadata;
                             continue;
                         }
                         Message::Frame(frame) => frame,
                     };
-                    let frame = frame.as_ref();
 
                     let timestamp =
                         (frame.metadata.timestamp.as_millis() * clock_rate as u128 / 1000) as u32;
@@ -210,7 +207,7 @@ impl VideoChannel {
                                     &buffer.data[4..]
                                 } else {
                                     warn!(data_start = ?buffer.data[0..10], "got h264 or h265 annex b data without a 3 or 4 byte start code");
-                                    buffer.data
+                                    &buffer.data
                                 };
 
                                 let nal_payloads = payloader
@@ -227,12 +224,13 @@ impl VideoChannel {
                             // Put all buffers inside one array and let the payloader payload
                             let full_frame = if frame.buffers.len() == 1 {
                                 // fast path
-                                Bytes::copy_from_slice(frame.buffers[0].data)
+                                #[allow(clippy::unwrap_used)]
+                                frame.buffers.remove(0).data
                             } else {
                                 let mut full_frame = BytesMut::new();
 
                                 for buffer in &frame.buffers {
-                                    full_frame.extend_from_slice(buffer.data);
+                                    full_frame.extend_from_slice(&buffer.data);
                                 }
 
                                 full_frame.freeze()
@@ -305,7 +303,7 @@ impl VideoChannel {
         Ok(())
     }
 
-    pub fn on_frame(&mut self, frame: OwnedVideoFrame) {
+    pub fn on_frame(&mut self, frame: VideoFrame) {
         match &mut self.state {
             State::SelectVideoFormat | State::Panic => {
                 panic!("VideoChannel is in an invalid state")

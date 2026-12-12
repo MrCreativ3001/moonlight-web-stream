@@ -2,9 +2,7 @@ use std::sync::Arc;
 
 use bytes::Bytes;
 use moonlight_common::{
-    crypto::rustcrypto::RustCryptoBackend,
-    http::pair::PairingCryptoBackend,
-    stream::{audio::AudioFrame, tokio::MoonlightStream},
+    crypto::rustcrypto::CRYPTO_PROVIDER, tokio::MoonlightStream, types::audio::AudioFrame,
 };
 use rtc::{
     media_stream::MediaStreamTrack,
@@ -46,7 +44,7 @@ impl AudioChannel {
 
         // Create audio track
         let mut ssrc = [0; 4];
-        RustCryptoBackend.random_bytes(&mut ssrc)?;
+        CRYPTO_PROVIDER.random_provider.random_bytes(&mut ssrc)?;
         let ssrc = SSRC::from_ne_bytes(ssrc);
 
         let mut codec = opus_codec();

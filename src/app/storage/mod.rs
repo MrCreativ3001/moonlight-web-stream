@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use crate::config::StorageConfig;
 use async_trait::async_trait;
-use moonlight_common::mac::MacAddress;
+use moonlight_common::types::mac::MacAddress;
 use pem::Pem;
 use serde_json::Value;
 

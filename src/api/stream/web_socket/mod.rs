@@ -1,8 +1,8 @@
-use std::{pin::pin, sync::Arc, time::Duration};
+use std::{pin::pin, time::Duration};
 
 use crate::api::{
     bindings::{
-        StreamStatsClientboundMessage, StreamStatsServerboundMessage, WebSocketChannel,
+        PairStatus, StreamStatsClientboundMessage, StreamStatsServerboundMessage, WebSocketChannel,
         WebSocketClientboundMessage, WebSocketServerboundMessage, WebSocketStreamResponse,
     },
     stream::{
@@ -14,23 +14,20 @@ use actix_web::{Error, HttpRequest, HttpResponse, get, rt::spawn, web::Payload};
 use actix_ws::{Message, MessageStream, Session};
 use bytes::Bytes;
 use moonlight_common::{
-    AppId,
-    crypto::rustcrypto::RustCryptoBackend,
-    stream::{
-        AesIv, AesKey, EncryptionFlags, MoonlightStreamSettings, StreamingConfig,
+    proto::stream::{
+        audio::stream::AudioStreamEvent, control::stream::ControlStreamEvent,
+        video::stream::VideoStreamEvent,
+    },
+    tokio::{MoonlightStream, MoonlightStreamEvent},
+    types::{
+        app::AppId,
         audio::AudioConfig,
-        control::ActiveGamepads,
-        proto::{
-            MoonlightStreamSetup,
-            audio::stream::AudioStreamEvent,
-            control::{
-                packet::{ControlPacket, ControlPacketConfig, PacketDirection},
-                stream::ControlStreamEvent,
-            },
-            video::stream::VideoStreamEvent,
+        connection::{EncryptionFlags, MoonlightStreamSettings, StreamingConfig},
+        control::{
+            ActiveGamepads,
+            packet::{ControlPacket, ControlPacketConfig, PacketDirection},
         },
-        tokio::{MoonlightStream, MoonlightStreamEvent},
-        video::{ColorRange, ColorSpace, VideoCapabilities, VideoFormats},
+        video::{ColorRange, ColorSpace, ServerFrameType, VideoCapabilities, VideoFormats},
     },
 };
 use tokio::{
@@ -150,15 +147,16 @@ async fn handle_ws(
     let host_id = HostId(stream_request.host_id);
     let mut host = user.host(host_id).await?;
 
-    let host = host.use_host(&mut user).await?;
+    let mut client = host.use_moonlight_client(&mut user).await?;
 
-    if !host.is_paired().await.map_err(AppError::from)? {
+    let pair_status = host.is_paired(&mut user).await?;
+    if !matches!(pair_status, PairStatus::Paired) {
         return Err(AppError::HostNotPaired);
     }
 
     // -- Get Apps
     let app_id = AppId(stream_request.app_id);
-    let apps = host.app_list().await?;
+    let apps = client.app_list().await?;
     let app_title = apps
         .into_iter()
         .find(|app| app.id == app_id)
@@ -193,37 +191,22 @@ async fn handle_ws(
     apply_role_restrictions(&permissions, &mut settings);
 
     // adjust settings
-    let server_version = host.version().await?;
-    let gfe_version = host.gfe_version().await?;
-    let server_codec_mode_support = host.server_codec_mode_support().await?;
-    settings.adjust_for_server(server_version, &gfe_version, server_codec_mode_support)?;
+    let info = client.server_info().await?;
 
-    // encryption
-    let aes_key = AesKey::new_random(&RustCryptoBackend)?;
-    let aes_iv = AesIv::new_random(&RustCryptoBackend)?;
+    settings.adjust_for_server(
+        info.app_version,
+        &info.gfe_version,
+        info.server_codec_mode_support,
+    )?;
 
     info!(settings = ?settings, "starting stream");
 
     // start stream
-    let config = host
-        .start_stream(
-            app_id,
-            &settings,
-            aes_key,
-            aes_iv,
-            MoonlightStreamSetup::launch_query_parameters(),
-        )
+    let stream = client
+        .start_stream(settings, VideoCapabilities::default(), app_id)
         .await?;
 
-    info!(config = ?config, "connecting to host");
-
-    let stream = MoonlightStream::connect(
-        config,
-        settings,
-        Arc::new(RustCryptoBackend),
-        VideoCapabilities::default(),
-    )
-    .await?;
+    info!("connected to host");
 
     // send stream start response
     let audio_setup = stream.audio_setup();
@@ -343,7 +326,7 @@ async fn ws_loop(
                         }
 
                         // TODO: make frame type from video packet public, 2==Idr
-                        let is_idr = frame.metadata().frame_type.serialize() == 2;
+                        let is_idr = frame.metadata.frame_type == ServerFrameType::Idr;
 
                         let now = Instant::now();
 
@@ -392,21 +375,33 @@ async fn ws_loop(
                             continue;
                         }
 
-                        // TODO: avoid using payloading and depayloading the frame like this
-                        let mut buffer = vec![0; 1 + 5 + frame.raw().len()];
-                        buffer[(1 + 5)..].copy_from_slice(frame.raw());
+                        // Copy frame into buffer
+                        let frame_data_len = frame.buffers.iter().fold(0, |i, frame| i + frame.data.len());
+                        let mut packet_buffer = vec![0; 1 + 5 + frame_data_len];
 
-                        buffer[0] = WebSocketChannel::VIDEO;
-                        buffer[1] = if is_idr {
+                        {
+                            let mut pos = 1 + 5;
+                            for buffer in frame.buffers {
+                                let new_pos = pos + buffer.data.len();
+                                packet_buffer[pos..new_pos].copy_from_slice(&buffer.data);
+
+                                pos = new_pos;
+                            }
+                        }
+
+                        // TODO: avoid using payloading and depayloading the frame like this
+                        // Set other metadata of this packet
+                        packet_buffer[0] = WebSocketChannel::VIDEO;
+                        packet_buffer[1] = if is_idr {
                             1
                         } else {
                             0
                         };
-                        buffer[2..6].copy_from_slice(
-                            &(frame.metadata().timestamp.as_micros() as u32).to_be_bytes(),
+                        packet_buffer[2..6].copy_from_slice(
+                            &(frame.metadata.timestamp.as_micros() as u32).to_be_bytes(),
                         );
 
-                        if ws_sender.send(WsData::Video(buffer.into())).is_err() {
+                        if ws_sender.send(WsData::Video(packet_buffer.into())).is_err() {
                             warn!("failed to relay video packet");
                         }
                     }

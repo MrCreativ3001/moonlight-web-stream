@@ -1,23 +1,19 @@
-use std::{
-    fmt::{Debug, Formatter},
-    sync::Arc,
-};
+use std::fmt::{Debug, Formatter};
 
 use crate::api::bindings::{self, DetailedHost, HostOwner, HostState, PairStatus, UndetailedHost};
 use actix_web::web::Bytes;
 use moonlight_common::{
-    crypto::rustcrypto::RustCryptoBackend,
-    error::Error as MoonlightError,
-    high::tokio::{MoonlightHost, broadcast_magic_packet},
-    http::{
-        ClientIdentifier, ClientSecret, ServerIdentifier,
-        pair::{PairPin, PairingCryptoBackend},
-        server_info::ServerInfoResponse,
+    crypto::{Certificate, PrivateKey, rustcrypto},
+    tokio::{MoonlightClient, magic_packet::broadcast_magic_packet},
+    types::{
+        error::Error as MoonlightError,
+        http::{pair::PairPin, server_info::ServerInfoResponse},
     },
 };
+use pem::Pem;
 
 use crate::app::{
-    AppError, AppInner, AppRef, RequestClient,
+    AppError, AppInner, AppRef,
     storage::{StorageHost, StorageHostModify, StorageHostPairInfo},
     user::{AuthenticatedUser, RoleType, UserId},
 };
@@ -42,7 +38,7 @@ impl Debug for Host {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AppId(pub u32);
 
-impl From<AppId> for moonlight_common::AppId {
+impl From<AppId> for moonlight_common::types::app::AppId {
     fn from(value: AppId) -> Self {
         Self(value.0)
     }
@@ -54,8 +50,8 @@ pub struct App {
     pub is_hdr_supported: bool,
 }
 
-impl From<moonlight_common::App> for App {
-    fn from(value: moonlight_common::App) -> Self {
+impl From<moonlight_common::types::app::App> for App {
+    fn from(value: moonlight_common::types::app::App) -> Self {
         Self {
             id: AppId(value.id.0),
             title: value.title,
@@ -150,44 +146,35 @@ impl Host {
         })
     }
 
-    async fn use_request_client<R>(
+    pub async fn use_moonlight_client(
         &mut self,
-        app: &AppInner,
         user: &mut AuthenticatedUser,
-        // app, https_capable, client, host, port, client_info
-        f: impl AsyncFnOnce(&mut Self, &Arc<MoonlightHost<RequestClient>>) -> R,
-    ) -> Result<R, AppError> {
-        let user_unique_id = user.host_unique_id().await?;
-        let host_data = self.storage_host(app).await?;
+    ) -> Result<MoonlightClient, AppError> {
+        let app = self.app.access()?;
 
-        // TODO: put this globally somewhere and retrieve it?
-        let host = MoonlightHost::<RequestClient>::new(
+        let user_unique_id = user.host_unique_id().await?;
+        let host_data = self.storage_host(&app).await?;
+
+        let mut client = MoonlightClient::new(
             host_data.address.clone(),
             host_data.http_port,
             Some(user_unique_id),
+            &rustcrypto::CRYPTO_PROVIDER,
         )?;
 
         if let Some(pair_info) = host_data.pair_info {
-            host.set_identity(
-                ClientIdentifier::from_pem(pair_info.client_certificate),
-                ClientSecret::from_pem(pair_info.client_private_key),
-                ServerIdentifier::from_pem(pair_info.server_certificate),
-            )
-            .await?;
+            client.set_identity(
+                Certificate {
+                    der: Bytes::copy_from_slice(pair_info.client_certificate.contents()),
+                },
+                PrivateKey {
+                    der: Bytes::copy_from_slice(pair_info.client_private_key.contents()),
+                },
+                Certificate {
+                    der: Bytes::copy_from_slice(pair_info.server_certificate.contents()),
+                },
+            )?;
         }
-
-        Ok(f(self, &Arc::new(host)).await)
-    }
-
-    pub async fn use_host(
-        &mut self,
-        user: &mut AuthenticatedUser,
-    ) -> Result<Arc<MoonlightHost<RequestClient>>, AppError> {
-        let app = self.app.access()?;
-
-        let client = self
-            .use_request_client(&app, user, async |_this, client| client.clone())
-            .await?;
 
         Ok(client)
     }
@@ -210,7 +197,7 @@ impl Host {
     // None = Offline
     async fn host_info(
         &mut self,
-        app: &AppInner,
+        _app: &AppInner,
         user: &mut AuthenticatedUser,
     ) -> Result<Option<ServerInfoResponse>, AppError> {
         let user_id = user.id();
@@ -221,17 +208,16 @@ impl Host {
             return Ok(Some(cache.clone()));
         }
 
-        self.use_request_client(app, user, async |this, host| {
-            let info = match this.is_offline(host.server_info().await) {
-                Ok(Some(value)) => value,
-                err => return err,
-            };
+        let mut client = self.use_moonlight_client(user).await?;
 
-            this.cache_host_info = Some((user_id, info.clone()));
+        let info = match self.is_offline(client.server_info().await) {
+            Ok(Some(value)) => value,
+            err => return err,
+        };
 
-            Ok(Some(info))
-        })
-        .await?
+        self.cache_host_info = Some((user_id, info.clone()));
+
+        Ok(Some(info))
     }
 
     pub async fn undetailed_host(
@@ -336,7 +322,6 @@ impl Host {
         }
     }
 
-    #[allow(dead_code)]
     pub async fn is_paired(
         &mut self,
         user: &mut AuthenticatedUser,
@@ -372,43 +357,42 @@ impl Host {
 
         let device_name = app.config.moonlight.pair_device_name.clone();
 
-        let modify = self
-            .use_request_client(&app, user, async |this, host| {
-                let (client_identifier, client_secret) =
-                    RustCryptoBackend.generate_client_identity()?;
+        let mut client = self.use_moonlight_client(user).await?;
 
-                // Store pair info
-                host.pair(
-                    &client_identifier,
-                    &client_secret,
-                    device_name,
-                    pin,
-                    RustCryptoBackend,
-                )
-                .await?;
-                let info = host.server_info().await?;
+        let (client_certificate, client_private_key) = rustcrypto::CRYPTO_PROVIDER
+            .certificate_provider
+            .generate_new_client_certificate()?;
 
-                let host_name = info.host_name.clone();
-                let mac = info.mac;
+        // Store pair info
+        client
+            .pair(
+                client_certificate.clone(),
+                client_private_key.clone(),
+                device_name,
+                pin,
+            )
+            .await?;
+        let info = client.server_info().await?;
 
-                this.cache_host_info = Some((user_id, info.clone()));
+        let host_name = info.host_name.clone();
+        let mac = info.mac;
 
-                let Some((_, _, server_identifier)) = host.identity().await else {
-                    unreachable!()
-                };
+        self.cache_host_info = Some((user_id, info.clone()));
 
-                Ok::<_, AppError>(StorageHostModify {
-                    pair_info: Some(Some(StorageHostPairInfo {
-                        client_certificate: client_identifier.to_pem(),
-                        client_private_key: client_secret.to_pem(),
-                        server_certificate: server_identifier.to_pem(),
-                    })),
-                    cache_name: Some(host_name),
-                    cache_mac: Some(mac),
-                    ..Default::default()
-                })
-            })
-            .await??;
+        let Some((_, _, server_identifier)) = client.identity() else {
+            unreachable!()
+        };
+
+        let modify = StorageHostModify {
+            pair_info: Some(Some(StorageHostPairInfo {
+                client_certificate: Pem::from(client_certificate),
+                client_private_key: Pem::from(client_private_key),
+                server_certificate: Pem::from(server_identifier),
+            })),
+            cache_name: Some(host_name),
+            cache_mac: Some(mac),
+            ..Default::default()
+        };
 
         self.modify(user, modify).await
     }
@@ -431,16 +415,12 @@ impl Host {
     pub async fn list_apps(&mut self, user: &mut AuthenticatedUser) -> Result<Vec<App>, AppError> {
         self.can_use(user).await?;
 
-        let app = self.app.access()?;
+        let mut client = self.use_moonlight_client(user).await?;
+        let apps = client.app_list().await?;
 
-        self.use_request_client(&app, user, async |_this, host| {
-            let apps = host.app_list().await?;
+        let apps = apps.into_iter().map(App::from).collect::<Vec<_>>();
 
-            let apps = apps.into_iter().map(App::from).collect::<Vec<_>>();
-
-            Ok(apps)
-        })
-        .await?
+        Ok(apps)
     }
     pub async fn app_image(
         &mut self,
@@ -462,14 +442,8 @@ impl Host {
             }
         }
 
-        let app_image = self
-            .use_request_client(&app, user, async |_this, host| {
-                let image = host.request_app_image(app_id.into()).await?;
-
-                Ok::<_, AppError>(image)
-            })
-            .await??;
-        let app_image = Bytes::from_owner(app_image);
+        let mut client = self.use_moonlight_client(user).await?;
+        let app_image = client.request_app_image(app_id.into()).await?;
 
         {
             let mut app_images = app.app_image_cache.write().await;
@@ -482,14 +456,11 @@ impl Host {
     pub async fn cancel_app(&mut self, user: &mut AuthenticatedUser) -> Result<bool, AppError> {
         self.can_use(user).await?;
 
-        let app = self.app.access()?;
+        let mut client = self.use_moonlight_client(user).await?;
 
-        self.use_request_client(&app, user, async |_this, host| {
-            let success = host.cancel().await?;
+        let success = client.cancel().await?;
 
-            Ok(success)
-        })
-        .await?
+        Ok(success)
     }
 
     pub async fn delete(self, user: &mut AuthenticatedUser) -> Result<(), AppError> {

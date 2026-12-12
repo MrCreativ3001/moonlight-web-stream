@@ -1,15 +1,15 @@
 use std::{future::pending, sync::Arc, time::Duration};
 
-use moonlight_common::stream::{
-    control::{
-        CompactKeyStates, KeyAction, KeyCode, KeyFlags, KeyModifiers, MouseButton,
-        MouseButtonAction,
-    },
-    proto::{
-        audio::stream::AudioStreamEvent, control::packet::ControlPacket,
-        control::stream::ControlStreamEvent, video::stream::VideoStreamEvent,
+use moonlight_common::{
+    proto::stream::{
+        audio::stream::AudioStreamEvent, control::stream::ControlStreamEvent,
+        video::stream::VideoStreamEvent,
     },
     tokio::{MoonlightStream, MoonlightStreamEvent},
+    types::control::{
+        CompactKeyStates, KeyAction, KeyCode, KeyFlags, KeyModifiers, MouseButton,
+        MouseButtonAction, packet::ControlPacket,
+    },
 };
 use tokio::{select, sync::mpsc};
 use tracing::{debug, info, warn};

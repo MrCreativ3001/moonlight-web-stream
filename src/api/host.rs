@@ -9,7 +9,7 @@ use actix_web::{
     web::{Data, Json, Query},
 };
 use futures::future::try_join_all;
-use moonlight_common::{crypto::rustcrypto::RustCryptoBackend, http::pair::PairPin};
+use moonlight_common::{crypto::rustcrypto::CRYPTO_PROVIDER, types::http::pair::PairPin};
 use tracing::warn;
 
 use crate::{
@@ -154,7 +154,13 @@ async fn pair_host(
 
     let mut host = user.host(host_id).await?;
 
-    let pin = PairPin::new_random(&RustCryptoBackend)?;
+    let pin = {
+        let mut bytes = [0; 4];
+        CRYPTO_PROVIDER.random_provider.random_bytes(&mut bytes)?;
+
+        PairPin::new(bytes[0] % 10, bytes[1] % 10, bytes[2] % 10, bytes[3] % 10)
+            .expect("failed to generate pin")
+    };
 
     let (stream_response, stream_sender) =
         StreamedResponse::new(PostPairResponse1::Pin(pin.to_string()));

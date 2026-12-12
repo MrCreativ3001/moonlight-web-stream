@@ -39,6 +39,8 @@ use crate::{
     web::{web_config_js_service, web_service},
 };
 
+// TODO: replace all rustcrypto::CRYPTO_PROVIDER calls with another function, we shouldn't depend on moonlight-common-rust for this
+
 mod api;
 mod app;
 mod web;

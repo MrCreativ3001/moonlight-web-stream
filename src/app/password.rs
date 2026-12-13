@@ -47,7 +47,7 @@ impl StoragePassword {
         let mut hash = [0u8; 32];
         Self::hash(&self.salt, self.iterations, password, &mut hash)?;
 
-        Ok(self.hash == hash)
+        Ok(constant_time_eq(&self.hash, &hash))
     }
 
     pub fn needs_rehash(&self) -> bool {
@@ -55,10 +55,31 @@ impl StoragePassword {
     }
 }
 
+/// Compares two digests without returning at the first differing byte, so the time taken does
+/// not reveal how much of a guessed hash matched.
+fn constant_time_eq(a: &[u8; 32], b: &[u8; 32]) -> bool {
+    a.iter()
+        .zip(b.iter())
+        .fold(0u8, |diff, (x, y)| diff | (x ^ y))
+        == 0
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod test {
-    use crate::app::password::StoragePassword;
+    use crate::app::password::{StoragePassword, constant_time_eq};
+
+    #[test]
+    fn test_constant_time_eq() {
+        let a = [7u8; 32];
+        let mut b = [7u8; 32];
+        assert!(constant_time_eq(&a, &b));
+        b[31] ^= 1;
+        assert!(!constant_time_eq(&a, &b));
+        b[31] ^= 1;
+        b[0] ^= 0x80;
+        assert!(!constant_time_eq(&a, &b));
+    }
 
     #[test]
     fn test_iterations_600_000() {

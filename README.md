@@ -66,6 +66,8 @@ When running on a **local network**, WebRTC peers usually negotiate connections 
 
 When streaming **over the Internet**, the built-in STUN servers will attempt to establish a direct peer-to-peer WebRTC connection. This works for most home networks, but may fail in more restrictive environments (for example, corporate firewalls or strict NAT configurations).
 
+The built-in STUN servers are Google's (`stun.l.google.com`). Both the server and each client contact them, which reveals their IP addresses to Google. To stop this, see [WebRTC Ice Servers](#webrtc-ice-servers) below.
+
 If a direct WebRTC connection cannot be established, you have a few options:
 
 1. **Use a TURN server (recommended)**  

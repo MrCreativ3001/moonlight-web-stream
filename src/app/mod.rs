@@ -323,7 +323,13 @@ impl App {
                 user.authenticate(&UserAuth::None).await
             }
             UserAuth::UserPassword { ref username, .. } => {
-                let user = self.user_by_name(username).await?;
+                // An unknown name gets the same answer as a wrong password, so a caller cannot
+                // tell which accounts exist.
+                let user = match self.user_by_name(username).await {
+                    Ok(user) => user,
+                    Err(AppError::UserNotFound) => return Err(AppError::CredentialsWrong),
+                    Err(err) => return Err(err),
+                };
 
                 user.authenticate(&auth).await
             }

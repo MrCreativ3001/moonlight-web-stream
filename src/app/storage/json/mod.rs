@@ -719,10 +719,17 @@ impl Storage for JsonStorage {
     ) -> Result<(UserId, Option<StorageUser>), AppError> {
         let sessions = self.sessions.read().await;
 
-        sessions
+        let session = sessions
             .get(&session)
-            .map(|session| (UserId(session.user_id), None))
-            .ok_or(AppError::SessionTokenNotFound)
+            .ok_or(AppError::SessionTokenNotFound)?;
+
+        // The sweep in `load` only runs every `session_expiration_check_interval`, so an expired
+        // session can still be in the map. Reject it here as well, with the sweep's rule.
+        if session.created_at.elapsed() >= session.expiration {
+            return Err(AppError::SessionTokenNotFound);
+        }
+
+        Ok((UserId(session.user_id), None))
     }
 
     async fn add_host(&self, host: StorageHostAdd) -> Result<StorageHost, AppError> {

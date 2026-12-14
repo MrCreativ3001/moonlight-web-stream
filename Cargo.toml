@@ -58,6 +58,7 @@ thiserror = "2.0.21"
 # Security / Password
 sha2 = "0.10.9"
 pbkdf2 = { version = "0.13.0", features = ["sha2"] }
+subtle = "2.6.1"
 
 # Other
 uuid = { version = "1.24.0" }

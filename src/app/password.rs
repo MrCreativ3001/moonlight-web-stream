@@ -1,4 +1,5 @@
 use pbkdf2::sha2::Sha256;
+use subtle::ConstantTimeEq;
 
 use crate::{app::AppError, random_bytes};
 
@@ -47,7 +48,7 @@ impl StoragePassword {
         let mut hash = [0u8; 32];
         Self::hash(&self.salt, self.iterations, password, &mut hash)?;
 
-        Ok(self.hash == hash)
+        Ok(self.hash.ct_eq(&hash).into())
     }
 
     pub fn needs_rehash(&self) -> bool {
@@ -59,6 +60,25 @@ impl StoragePassword {
 #[allow(clippy::unwrap_used)]
 mod test {
     use crate::app::password::StoragePassword;
+
+    #[test]
+    fn test_verify_compares_hashes() {
+        // One iteration keeps this fast; the hash is produced by the same function `verify` uses.
+        let salt = [1u8; 16];
+        let mut hash = [0u8; 32];
+        StoragePassword::hash(&salt, 1, "test", &mut hash).unwrap();
+        let mut storage = StoragePassword {
+            salt,
+            hash,
+            iterations: 1,
+        };
+
+        assert!(storage.verify("test").unwrap());
+        assert!(!storage.verify("wrong").unwrap());
+
+        storage.hash[31] ^= 1;
+        assert!(!storage.verify("test").unwrap());
+    }
 
     #[test]
     fn test_iterations_600_000() {

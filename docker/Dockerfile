@@ -27,6 +27,11 @@ VOLUME ${MOONLIGHT_WEB_PATH}/server
 # Expose the port (adjust if you changed it)
 EXPOSE 8080 40000-40100/udp
 
+# TCP-level check only: passes when the HTTP port accepts connections.
+# The base image has no curl, so bash's /dev/tcp is used.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD ["bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080"]
+
 # Create an entrypoint
 COPY entrypoint.sh /entrypoint.sh
 RUN chown moonlight:moonlight /entrypoint.sh && \

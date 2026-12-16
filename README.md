@@ -92,8 +92,7 @@ If a direct WebRTC connection cannot be established, you have a few options:
             {
                 "urls": [
                     "stun:stun.l.google.com:19302",
-                    "stun:stun1.l.google.com:3478",
-                    "stun:stun.l.google.com:5349"
+                    "stun:stun1.l.google.com:3478"
                 ]
             },
             {
@@ -323,8 +322,7 @@ A list of ice servers for webrtc to use.
             {
                 "urls": [
                     "stun:stun.l.google.com:19302",
-                    "stun:stun1.l.google.com:3478",
-                    "stun:stun.l.google.com:5349"
+                    "stun:stun1.l.google.com:3478"
                 ]
             }
         ]
@@ -334,10 +332,10 @@ A list of ice servers for webrtc to use.
 
 You can also set ice servers with environment variables:
 ```dockerfile
-ENV WEBRTC_ICE_SERVER_0_URL=stun:stun.l.google.com:5349
+ENV WEBRTC_ICE_SERVER_0_URL=stun:stun.l.google.com:19302
 ENV WEBRTC_ICE_SERVER_0_USERNAME=name
 ENV WEBRTC_ICE_SERVER_0_CREDENTIAL=cred
-ENV WEBRTC_ICE_SERVER_1_URL=stun:stun1.l.google.com:5349
+ENV WEBRTC_ICE_SERVER_1_URL=stun:stun1.l.google.com:3478
 ```
 will currespond to the ice server
 ```json
@@ -353,7 +351,7 @@ will currespond to the ice server
             },
             {
                 "urls": [
-                    "stun:stun1.l.google.com:5349"
+                    "stun:stun1.l.google.com:3478"
                 ]
             }
         ]

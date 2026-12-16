@@ -1250,6 +1250,12 @@ canvas.video-stream {
     object-fit: contain;
 }
 
+video.video-stream {
+    width: 100vw;
+    height: var(--stream-video-height, 100vh);
+    object-fit: contain;
+}
+
 .audio-stream {
     display: none;
 }

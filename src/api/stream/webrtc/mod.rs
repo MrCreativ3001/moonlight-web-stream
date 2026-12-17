@@ -7,6 +7,7 @@ use crate::api::stream::webrtc::microphone::MicChannel;
 use crate::api::stream::webrtc::stream::webrtc_loop;
 use crate::api::stream::webrtc::video::{VideoChannel, video_rtcp_feedback};
 use crate::config::PortRange;
+use crate::crypto;
 use actix_web::HttpRequest;
 use actix_web::body::{BoxBody, MessageBody};
 use actix_web::dev::{ServiceRequest, ServiceResponse};
@@ -306,7 +307,9 @@ pub async fn webrtc_post(
 
     // -- Create WebRtc peer
     // Create settings
-    let mut setting_engine = SettingEngineBuilder::new();
+    let mut setting_engine =
+        SettingEngineBuilder::new().with_crypto_provider(crypto::webrtc_crypto_provider());
+
     if let Some(mapping) = app.config().webrtc.nat_1to1.as_ref() {
         setting_engine = setting_engine.with_nat_1to1_ips(
             mapping.ips.clone(),

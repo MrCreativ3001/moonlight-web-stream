@@ -19,8 +19,10 @@ async-trait = "0.1.92"
 # Http Server
 actix-web = { version = "4.21.0", features = ["rustls-0_23"] }
 rustls = { version = "0.23.49", default-features = false, features = [
+    "logging",
     "std",
-    "ring",
+    "aws_lc_rs",
+    "prefer-post-quantum",
 ] }
 actix-files = "0.7.6"
 actix-ws = "0.4.0"
@@ -35,8 +37,11 @@ moonlight-common = { git = "https://github.com/MrCreativ3001/moonlight-common-ru
 ], default-features = false }
 
 # WebRTC
-webrtc = "0.21.3"
-rtc = "0.21.3"
+webrtc = { version = "0.21.3", default-features = false, features = [
+    "runtime-tokio",
+    "crypto-aws-lc-rs",
+] }
+rtc = { version = "0.21.3", default-features = false }
 
 # Log
 log = { version = "0.4.28", features = ["serde"] }

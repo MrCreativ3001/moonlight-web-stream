@@ -1,4 +1,4 @@
-use crate::{app::AppError, cli::ConfigCommand, config::Config};
+use crate::{app::AppError, cli::ConfigCommand, config::Config, crypto::install_crypto_provider};
 use moonlight_common::crypto::rustcrypto;
 use rustls::{
     ServerConfig,
@@ -47,6 +47,7 @@ mod web;
 
 mod cli;
 mod config;
+mod crypto;
 mod human_json;
 
 #[actix_web::main]
@@ -99,11 +100,7 @@ async fn main() {
     let guard = init_log(&config);
 
     // Initialize crypto provider
-    // TODO: migrate to another crypto provider
-    #[allow(deprecated)]
-    rustls::crypto::ring::default_provider()
-        .install_default()
-        .expect("failed to set ring crypto provider as default");
+    install_crypto_provider();
 
     // Start the server
     if let Err(err) = start(config).await {

@@ -151,6 +151,15 @@ export class WebRTCTransport implements Transport {
     }
 
     private wasConnected = false
+    private dispatchedClosed = false
+    private dispatchClosed() {
+        if (!this.dispatchedClosed && this.onclose) {
+            this.dispatchedClosed = true
+            const shutdown = this.wasConnected ? "failed" : "failednoconnect"
+            this.onclose(shutdown)
+        }
+    }
+
     private onStateChange() {
         if (this.peer.connectionState == "connected") {
             this.wasConnected = true
@@ -161,11 +170,7 @@ export class WebRTCTransport implements Transport {
                 }
             })
         } else if (this.peer.connectionState == "failed" || this.peer.connectionState == "closed") {
-            const shutdown = this.wasConnected ? "failed" : "failednoconnect"
-
-            if (this.onclose) {
-                this.onclose(shutdown)
-            }
+            this.dispatchClosed()
         }
     }
 
@@ -319,6 +324,7 @@ export class WebRTCTransport implements Transport {
     async close(): Promise<void> {
         // Close the peer
         this.peer.close()
+        this.dispatchClosed()
 
         // Delete the ice candidate send loop
         globalObject().clearTimeout(this.iceCandidateSendTimer)

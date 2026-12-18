@@ -14,6 +14,7 @@ use crate::api::{
 use actix_web::{Error, HttpRequest, HttpResponse, get, rt::spawn, web::Payload};
 use actix_ws::{Message, MessageStream};
 use bytes::Bytes;
+use futures::{Stream, StreamExt};
 use moonlight_common::{
     proto::stream::{
         audio::stream::AudioStreamEvent, control::stream::ControlStreamEvent,
@@ -610,19 +611,15 @@ fn serialize_ws_control_packet(
 }
 
 async fn wait_for_ws_close(ws_sender: &UnboundedSender<WsData>, ws_receiver: &mut MessageStream) {
-    wait_for_ws_close_with(ws_sender, SERVER_TERMINATION_CLOSE_TIMEOUT, || {
-        ws_receiver.recv()
-    })
-    .await;
+    wait_for_ws_close_with(ws_sender, SERVER_TERMINATION_CLOSE_TIMEOUT, ws_receiver).await;
 }
 
-async fn wait_for_ws_close_with<F, Fut, E>(
+async fn wait_for_ws_close_with<S, E>(
     ws_sender: &UnboundedSender<WsData>,
     close_timeout: Duration,
-    mut recv: F,
+    messages: &mut S,
 ) where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Option<Result<Message, E>>>,
+    S: Stream<Item = Result<Message, E>> + Unpin,
 {
     // Keep the WebSocket session open until the sender task dies or the browser
     // closes its socket after reading ServerTermination.
@@ -630,7 +627,7 @@ async fn wait_for_ws_close_with<F, Fut, E>(
         select! {
             _ = ws_sender.closed() => {}
             _ = async {
-                while let Some(Ok(message)) = recv().await {
+                while let Some(Ok(message)) = messages.next().await {
                     if matches!(message, Message::Close(_)) {
                         break;
                     }
@@ -644,6 +641,10 @@ async fn wait_for_ws_close_with<F, Fut, E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use futures::stream::{self, Pending};
+    use moonlight_common::types::control::packet::TerminationReason;
+    use tokio::runtime::Runtime;
 
     #[test]
     fn preferred_codecs_zero_uses_all_supported_codecs() {
@@ -685,9 +686,6 @@ mod tests {
         assert!(resolve_supported_video_formats(supported, preferred).is_empty());
     }
 
-    use moonlight_common::types::control::packet::TerminationReason;
-    use tokio::{runtime::Runtime, sync::mpsc};
-
     #[test]
     fn serialize_ws_control_packet_round_trips_server_termination() {
         let config = create_control_packet_config();
@@ -712,14 +710,13 @@ mod tests {
         let rt = Runtime::new().expect("tokio runtime");
         rt.block_on(async {
             let (ws_sender, _ws_receiver_guard) = unbounded_channel::<WsData>();
-            let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Result<Message, ()>>();
-            msg_tx
-                .send(Ok(Message::Binary(Bytes::from_static(b"1"))))
-                .expect("send binary");
-            msg_tx.send(Ok(Message::Close(None))).expect("send close");
+            let mut messages = stream::iter([
+                Ok::<_, ()>(Message::Binary(Bytes::from_static(b"1"))),
+                Ok(Message::Close(None)),
+            ]);
 
             let start = Instant::now();
-            wait_for_ws_close_with(&ws_sender, Duration::from_secs(5), || msg_rx.recv()).await;
+            wait_for_ws_close_with(&ws_sender, Duration::from_secs(5), &mut messages).await;
             assert!(start.elapsed() < Duration::from_secs(1));
         });
     }
@@ -730,14 +727,10 @@ mod tests {
         rt.block_on(async {
             let (ws_sender, ws_receiver_guard) = unbounded_channel::<WsData>();
             drop(ws_receiver_guard);
+            let mut messages: Pending<Result<Message, ()>> = stream::pending();
 
             let start = Instant::now();
-            wait_for_ws_close_with(
-                &ws_sender,
-                Duration::from_secs(5),
-                std::future::pending::<Option<Result<Message, ()>>>,
-            )
-            .await;
+            wait_for_ws_close_with(&ws_sender, Duration::from_secs(5), &mut messages).await;
             assert!(start.elapsed() < Duration::from_secs(1));
         });
     }
@@ -747,14 +740,10 @@ mod tests {
         let rt = Runtime::new().expect("tokio runtime");
         rt.block_on(async {
             let (ws_sender, _ws_receiver_guard) = unbounded_channel::<WsData>();
+            let mut messages: Pending<Result<Message, ()>> = stream::pending();
 
             let start = Instant::now();
-            wait_for_ws_close_with(
-                &ws_sender,
-                Duration::from_millis(20),
-                std::future::pending::<Option<Result<Message, ()>>>,
-            )
-            .await;
+            wait_for_ws_close_with(&ws_sender, Duration::from_millis(20), &mut messages).await;
             assert!(start.elapsed() >= Duration::from_millis(15));
         });
     }

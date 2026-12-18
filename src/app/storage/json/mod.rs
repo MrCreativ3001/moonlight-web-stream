@@ -10,7 +10,9 @@ use anyhow::anyhow;
 use async_trait::async_trait;
 use futures::future::join_all;
 use tokio::{
-    fs, spawn,
+    fs,
+    io::AsyncWriteExt,
+    spawn,
     sync::{
         RwLock,
         mpsc::{self, Receiver, Sender, error::TrySendError},
@@ -254,24 +256,32 @@ impl JsonStorage {
     }
 }
 
-/// Writes the storage file. It holds password hashes and Sunshine pairing keys, so on unix it
-/// is created as 0600. `mode` only applies when a file is created, so an existing file is also
-/// set to 0600 before its content is replaced. Permissions survive the truncating write.
+/// Write the storage file as private (no other user can access it) on platforms where it is possible.
 async fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
     let mut options = fs::OpenOptions::new();
     options.write(true).create(true);
+
     #[cfg(unix)]
     options.mode(0o600);
 
-    options.open(path).await?;
+    let mut file = options.open(path).await?;
 
     #[cfg(unix)]
     {
+        // Overwrite Permissions for older files not generated with strict permissions
         use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
+        file.set_permissions(std::fs::Permissions::from_mode(0o600))
+            .await?;
     }
 
-    fs::write(path, text).await
+    // Truncate file after setting permissions
+    file.set_len(0).await?;
+
+    file.write_all(text.as_ref()).await?;
+
+    file.flush().await?;
+
+    Ok(())
 }
 
 async fn file_writer(mut store_receiver: Receiver<()>, json: Arc<JsonStorage>) {

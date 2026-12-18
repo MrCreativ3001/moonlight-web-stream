@@ -617,7 +617,8 @@ mod tests {
             .expect("server termination packet should serialize");
 
         assert_eq!(bytes[0], WebSocketChannel::CONTROL);
-        let decoded = ControlPacket::deserialize(PacketDirection::ClientBound, &config, &bytes[1..]);
+        let decoded =
+            ControlPacket::deserialize(PacketDirection::ClientBound, &config, &bytes[1..]);
         assert!(matches!(
             decoded,
             Some(ControlPacket::ServerTermination { reason }) if reason == TerminationReason::GRACEFUL

@@ -248,10 +248,30 @@ impl JsonStorage {
         {
             error!(error = %err, "Failed to create directory for data");
         }
-        if let Err(err) = fs::write(&self.file, text).await {
+        if let Err(err) = write_private(&self.file, &text).await {
             error!(error = %err, "Failed to write data to file");
         }
     }
+}
+
+/// Writes the storage file. It holds password hashes and Sunshine pairing keys, so on unix it
+/// is created as 0600. `mode` only applies when a file is created, so an existing file is also
+/// set to 0600 before its content is replaced. Permissions survive the truncating write.
+async fn write_private(path: &std::path::Path, text: &str) -> std::io::Result<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+
+    options.open(path).await?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).await?;
+    }
+
+    fs::write(path, text).await
 }
 
 async fn file_writer(mut store_receiver: Receiver<()>, json: Arc<JsonStorage>) {

@@ -54,9 +54,9 @@ export async function showModal<Output>(modal: Modal<Output> | null): Promise<Ou
 
     const output = await modal.onFinish(abortController.signal)
 
-    modalBackground?.classList.add("modal-disabled")
-    abortController.abort()
     if (modalAbort === abortController) {
+        modalBackground?.classList.add("modal-disabled")
+        abortController.abort()
         modalAbort = null
     }
 
@@ -146,25 +146,20 @@ class MessageModal implements Component, Modal<void> {
     }
 
     onFinish(abort: AbortSignal): Promise<void> {
-        return new Promise((resolve, reject) => {
-            let customController: AbortController | null = null
+        if (abort.aborted || this.signal?.aborted) {
+            return Promise.resolve()
+        }
 
-            if (this.signal) {
-                customController = new AbortController()
-                this.signal.addEventListener("abort", () => {
-                    resolve()
-                    customController?.abort()
-                }, { once: true, signal: customController.signal })
-            }
-
-            this.okButton.addEventListener("click", () => {
+        return new Promise(resolve => {
+            const cleanupController = new AbortController()
+            const finish = () => {
+                cleanupController.abort()
                 resolve()
-                customController?.abort()
-            }, { signal: customController?.signal })
-
-            if (customController) {
-                abort.addEventListener("abort", customController.abort.bind(customController))
             }
+
+            this.signal?.addEventListener("abort", finish, { once: true, signal: cleanupController.signal })
+            abort.addEventListener("abort", finish, { once: true, signal: cleanupController.signal })
+            this.okButton.addEventListener("click", finish, { once: true, signal: cleanupController.signal })
         })
     }
 }

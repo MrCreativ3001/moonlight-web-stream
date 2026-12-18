@@ -110,6 +110,8 @@ export class Stream implements Component {
     private eventTarget = new EventTarget()
 
     private transportOverride: TransportType | null = null
+    private stopped = false
+    private stopPromise: Promise<boolean> | null = null
 
     private videoRenderer: VideoRenderer | null = null
     private audioPlayer: AudioPlayer | null = null
@@ -172,7 +174,7 @@ export class Stream implements Component {
         if (desiredTransport == "auto") {
             shutdownReason = await this.tryWebRTCTransport()
 
-            if (shutdownReason == "failednoconnect") {
+            if (!this.stopped && shutdownReason == "failednoconnect") {
                 this.debugLog("Failed to establish WebRTC connection. Falling back to Web Socket transport.", { type: "ifErrorDescription" })
                 shutdownReason = await this.tryWebSocketTransport()
             }
@@ -182,7 +184,7 @@ export class Stream implements Component {
             shutdownReason = await this.tryWebSocketTransport()
         }
 
-        if (shutdownReason == "disconnect") {
+        if (this.stopped || shutdownReason == "disconnect") {
             return
         }
         this.debugLog(shutdownReason == "failed"
@@ -196,6 +198,10 @@ export class Stream implements Component {
         if (this.transport) {
             this.debugLog("Closing old transport")
             this.transport.close()
+        }
+        if (this.stopped) {
+            void transport.close().catch(error => console.debug("Failed to close stopped transport", error))
+            return
         }
         this.debugLog("Setting new transport")
 
@@ -231,6 +237,9 @@ export class Stream implements Component {
     }
 
     private async tryWebRTCTransport(): Promise<TransportShutdown> {
+        if (this.stopped) {
+            return "disconnect"
+        }
         if (!this.permissions.allow_transport_webrtc) {
             this.debugLog("Not trying WebRTC transport because permissions disallow it")
             return "failednoconnect"
@@ -240,6 +249,9 @@ export class Stream implements Component {
 
         // Get configuration
         const config = await apiWebRTCConfiguration(this.api)
+        if (this.stopped) {
+            return "disconnect"
+        }
 
         this.debugLog("Received WebRTC Config, Creating Transport")
 
@@ -261,6 +273,10 @@ export class Stream implements Component {
         })
 
         const options = await this.createTransportOptions()
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
+        }
         if (!options) {
             return "failednoconnect"
         }
@@ -268,6 +284,10 @@ export class Stream implements Component {
         try {
             // Create offer
             const offer = await transport.createOffer(options)
+            if (this.stopped) {
+                await transport.close()
+                return "disconnect"
+            }
 
             // Send Request
             this.debugLog("Sending Offer and waiting for Answer")
@@ -280,7 +300,12 @@ export class Stream implements Component {
             this.debugLog(`failed to connect using webrtc because ${error}`)
 
             await transport.close()
-            return "failednoconnect"
+            return this.stopped ? "disconnect" : "failednoconnect"
+        }
+
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
         }
 
         // Set Transport
@@ -296,6 +321,10 @@ export class Stream implements Component {
             onClose,
             onTimeout,
         ])
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
+        }
         if (typeof connectData == "string") {
             this.debugLog(`webrtc connection failed: ${connectData}`)
             await transport.close()
@@ -305,10 +334,17 @@ export class Stream implements Component {
 
         // -- Connection successful
         await this.onConnect(connectData)
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
+        }
 
         return await onClose
     }
     private async tryWebSocketTransport(): Promise<TransportShutdown | null> {
+        if (this.stopped) {
+            return "disconnect"
+        }
         if (!this.permissions.allow_transport_websockets) {
             this.debugLog("Not trying WebSocket transport becaues permissions disallow it")
             return null
@@ -317,6 +353,9 @@ export class Stream implements Component {
         this.debugLog("Trying Web Socket transport")
 
         const options = await this.createTransportOptions()
+        if (this.stopped) {
+            return "disconnect"
+        }
         if (!options) {
             return null
         }
@@ -333,16 +372,32 @@ export class Stream implements Component {
             transport.onclose = resolve
         })
 
-        // Start stream
-        await transport.startStream(options)
-
         this.setTransport(transport)
+
+        // Start stream
+        try {
+            await transport.startStream(options)
+        } catch (error) {
+            this.debugLog(`failed to connect using web socket because ${error}`)
+
+            await transport.close()
+            return this.stopped ? "disconnect" : "failednoconnect"
+        }
+
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
+        }
 
         const connectData = await Promise.race([
             onConnect,
             onClose,
         ])
 
+        if (this.stopped) {
+            await transport.close()
+            return "disconnect"
+        }
         if (typeof connectData == "string") {
             this.debugLog(`web socket connection failed: ${connectData}`)
             await transport.close()
@@ -561,23 +616,30 @@ export class Stream implements Component {
         return this.microphoneListener
     }
 
-    async stop(): Promise<boolean> {
-        // Stop transport
-        await this.transport?.close()
-        this.transport = null
-
-        return true
+    stop(): Promise<boolean> {
+        this.stopped = true
+        return this.stopPromise ??= (async () => {
+            const transport = this.transport
+            this.transport = null
+            await transport?.close()
+            return true
+        })()
     }
 
     private boundReceivePacket = this.onReceivePacket.bind(this)
-    private async onReceivePacket(packet: ControlPacket) {
+    private onReceivePacket(packet: ControlPacket) {
         switch (packet.tag) {
             case ControlPacket_Tags.ServerTermination: {
+                if (this.stopped) {
+                    return
+                }
                 const reason = packet.inner.reason
                 const graceful = reason.tag == TerminationReason_Tags.Long && reason.inner[0] == 0x80030023
 
-                // close the transport
-                this.stop()
+                // Mark the stream stopped before closing its transport so the
+                // close callback does not log a fatal connection-lost error or
+                // start a fallback transport.
+                void this.stop().catch(error => console.debug("Failed to close ended stream", error))
 
                 let message = null
                 if (graceful) {

@@ -33,7 +33,7 @@ use moonlight_common::{
 use tokio::{
     select,
     sync::mpsc::{UnboundedSender, unbounded_channel},
-    time::{Instant, interval, sleep},
+    time::{Instant, interval, sleep, timeout},
 };
 use tracing::{Instrument, debug, debug_span, error, info, instrument, trace, warn};
 
@@ -52,6 +52,8 @@ const IDR_REQUEST_INTERVAL: Duration = Duration::from_millis(250);
 const REBASE_AFTER: Duration = Duration::from_millis(500);
 /// After resuming, the idr itself briefly raises the delay, so only severe delay drops video again.
 const RESUME_GRACE: Duration = Duration::from_millis(300);
+/// Maximum time to wait for a WebSocket viewer to close after relaying ServerTermination.
+const SERVER_TERMINATION_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 
 mod delay_controller;
 
@@ -406,18 +408,27 @@ async fn ws_loop(
                         }
                     }
                     MoonlightStreamEvent::Control(ControlStreamEvent::Packet(packet)) => {
-                        let mut buffer = vec![0; ControlPacket::MAX_SIZE + 1];
+                        if let ControlPacket::ServerTermination { reason } = &packet {
+                            if ws_stopped {
+                                continue;
+                            }
+                            info!(?reason, "relaying host termination to browser");
 
-                        buffer[0] = WebSocketChannel::CONTROL;
+                            if let Some(bytes) =
+                                serialize_ws_control_packet(&control_config, &packet)
+                            {
+                                if ws_sender.send(WsData::Bytes(bytes)).is_err() {
+                                    warn!(packet = ?packet, "failed to relay control packet");
+                                } else {
+                                    wait_for_ws_close(&ws_sender, &mut ws_receiver).await;
+                                }
+                            }
+                            return Ok(());
+                        }
 
-                        #[allow(clippy::unwrap_used)]
-                        let packet_len = packet
-                            .serialize(&control_config, buffer[1..].as_mut_array().unwrap())
-                            .unwrap();
-
-                        buffer.truncate(1 + packet_len);
-
-                        if ws_sender.send(WsData::Bytes(buffer.into())).is_err() {
+                        if let Some(bytes) = serialize_ws_control_packet(&control_config, &packet)
+                            && ws_sender.send(WsData::Bytes(bytes)).is_err()
+                        {
                             warn!(packet = ?packet, "failed to relay control packet");
                         }
                     }
@@ -535,4 +546,133 @@ fn send_ws_message(
     }
 
     true
+}
+
+fn serialize_ws_control_packet(
+    control_config: &ControlPacketConfig,
+    packet: &ControlPacket,
+) -> Option<Bytes> {
+    let mut payload = [0; ControlPacket::MAX_SIZE];
+    let packet_len = match packet.serialize(control_config, &mut payload) {
+        Ok(len) => len,
+        Err(err) => {
+            warn!(error = %err, ?packet, "failed to serialize control packet");
+            return None;
+        }
+    };
+
+    let mut buffer = Vec::with_capacity(1 + packet_len);
+    buffer.push(WebSocketChannel::CONTROL);
+    buffer.extend_from_slice(&payload[..packet_len]);
+    Some(buffer.into())
+}
+
+async fn wait_for_ws_close(ws_sender: &UnboundedSender<WsData>, ws_receiver: &mut MessageStream) {
+    wait_for_ws_close_with(ws_sender, SERVER_TERMINATION_CLOSE_TIMEOUT, || {
+        ws_receiver.recv()
+    })
+    .await;
+}
+
+async fn wait_for_ws_close_with<F, Fut, E>(
+    ws_sender: &UnboundedSender<WsData>,
+    close_timeout: Duration,
+    mut recv: F,
+) where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Option<Result<Message, E>>>,
+{
+    // Keep the WebSocket session open until the sender task dies or the browser
+    // closes its socket after reading ServerTermination.
+    let _ = timeout(close_timeout, async {
+        select! {
+            _ = ws_sender.closed() => {}
+            _ = async {
+                while let Some(Ok(message)) = recv().await {
+                    if matches!(message, Message::Close(_)) {
+                        break;
+                    }
+                }
+            } => {}
+        }
+    })
+    .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    use moonlight_common::types::control::packet::TerminationReason;
+    use tokio::{runtime::Runtime, sync::mpsc};
+
+    #[test]
+    fn serialize_ws_control_packet_round_trips_server_termination() {
+        let config = create_control_packet_config();
+        let packet = ControlPacket::ServerTermination {
+            reason: TerminationReason::GRACEFUL,
+        };
+
+        let bytes = serialize_ws_control_packet(&config, &packet)
+            .expect("server termination packet should serialize");
+
+        assert_eq!(bytes[0], WebSocketChannel::CONTROL);
+        let decoded = ControlPacket::deserialize(PacketDirection::ClientBound, &config, &bytes[1..]);
+        assert!(matches!(
+            decoded,
+            Some(ControlPacket::ServerTermination { reason }) if reason == TerminationReason::GRACEFUL
+        ));
+    }
+
+    #[test]
+    fn wait_for_ws_close_exits_on_close_frame_ignoring_prior_messages() {
+        let rt = Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let (ws_sender, _ws_receiver_guard) = unbounded_channel::<WsData>();
+            let (msg_tx, mut msg_rx) = mpsc::unbounded_channel::<Result<Message, ()>>();
+            msg_tx
+                .send(Ok(Message::Binary(Bytes::from_static(b"1"))))
+                .expect("send binary");
+            msg_tx.send(Ok(Message::Close(None))).expect("send close");
+
+            let start = Instant::now();
+            wait_for_ws_close_with(&ws_sender, Duration::from_secs(5), || msg_rx.recv()).await;
+            assert!(start.elapsed() < Duration::from_secs(1));
+        });
+    }
+
+    #[test]
+    fn wait_for_ws_close_exits_when_sender_channel_closes() {
+        let rt = Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let (ws_sender, ws_receiver_guard) = unbounded_channel::<WsData>();
+            drop(ws_receiver_guard);
+
+            let start = Instant::now();
+            wait_for_ws_close_with(
+                &ws_sender,
+                Duration::from_secs(5),
+                std::future::pending::<Option<Result<Message, ()>>>,
+            )
+            .await;
+            assert!(start.elapsed() < Duration::from_secs(1));
+        });
+    }
+
+    #[test]
+    fn wait_for_ws_close_respects_timeout_when_client_stays_silent() {
+        let rt = Runtime::new().expect("tokio runtime");
+        rt.block_on(async {
+            let (ws_sender, _ws_receiver_guard) = unbounded_channel::<WsData>();
+
+            let start = Instant::now();
+            wait_for_ws_close_with(
+                &ws_sender,
+                Duration::from_millis(20),
+                std::future::pending::<Option<Result<Message, ()>>>,
+            )
+            .await;
+            assert!(start.elapsed() >= Duration::from_millis(15));
+        });
+    }
 }

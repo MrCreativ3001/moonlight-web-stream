@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    api::bindings::HostStatusError,
     app::host::AppId,
     config::{Config, ForwardedHeaders},
     random_bytes,
@@ -152,6 +153,12 @@ impl ResponseError for AppError {
             Self::BadRequest => HttpResponse::new(StatusCode::BAD_REQUEST),
             Self::WebRTCSdp(error) => HttpResponse::new(StatusCode::BAD_REQUEST)
                 .set_body(BoxBody::new(format!("{error}"))),
+            Self::Moonlight(moonlight_common::types::error::Error::StatusCode { code, reason }) => {
+                HttpResponse::BadGateway().json(HostStatusError {
+                    code: *code,
+                    reason: reason.clone(),
+                })
+            }
             Self::Moonlight(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
             Self::WebRTC(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
             Self::Io(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
@@ -691,5 +698,46 @@ impl App {
             .storage
             .set_default_role(role.map(Role::id))
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use actix_web::{ResponseError, body::MessageBody, http::StatusCode};
+    use moonlight_common::types::error::Error as MoonlightError;
+
+    use crate::{api::bindings::HostStatusError, app::AppError};
+
+    #[test]
+    fn moonlight_status_code_maps_to_bad_gateway_json() {
+        let error = AppError::Moonlight(MoonlightError::StatusCode {
+            code: 410,
+            reason: "App terminated.".to_string(),
+        });
+
+        let response = error.error_response();
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+
+        let body = response
+            .into_body()
+            .try_into_bytes()
+            .expect("json error body bytes");
+        let parsed: HostStatusError =
+            serde_json::from_slice(&body).expect("valid HostStatusError json");
+        assert_eq!(
+            parsed,
+            HostStatusError {
+                code: 410,
+                reason: "App terminated.".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn non_status_moonlight_error_maps_to_internal_server_error() {
+        let error = AppError::Moonlight(MoonlightError::ConnectionFailed);
+
+        let response = error.error_response();
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
     }
 }

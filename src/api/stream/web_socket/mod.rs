@@ -2,8 +2,9 @@ use std::{pin::pin, time::Duration};
 
 use crate::api::{
     bindings::{
-        PairStatus, StreamStatsClientboundMessage, StreamStatsServerboundMessage, WebSocketChannel,
-        WebSocketClientboundMessage, WebSocketServerboundMessage, WebSocketStreamResponse,
+        HostStatusError, PairStatus, StreamStatsClientboundMessage, StreamStatsServerboundMessage,
+        WebSocketChannel, WebSocketClientboundMessage, WebSocketServerboundMessage,
+        WebSocketStreamResponse,
     },
     stream::{
         PACKET_SIZE, apply_role_restrictions,
@@ -27,6 +28,7 @@ use moonlight_common::{
             ActiveGamepads,
             packet::{ControlPacket, ControlPacketConfig, PacketDirection},
         },
+        error::Error as MoonlightError,
         video::{ColorRange, ColorSpace, ServerFrameType, VideoCapabilities, VideoFormats},
     },
 };
@@ -104,121 +106,18 @@ async fn handle_ws(
 ) -> Result<(), AppError> {
     let control_config = create_control_packet_config();
 
-    // See if the user is allowed to use web sockets
-    let permissions = user.role().await?.permissions().await?;
-    if !permissions.allow_transport_websockets {
-        return Err(AppError::Forbidden);
-    }
-
-    // Wait for stream request
-    let stream_request = select! {
-        _ = sleep(Duration::from_secs(10)) => {
-            return Err(AppError::StreamClosed);
-        }
-        request = ws_receiver.recv() => request
-    };
-
-    // Deserialize message
-    let stream_request = match stream_request.expect("stream request") {
-        Ok(Message::Text(text)) => text,
-        Ok(message) => {
-            error!(message = ?message, "web socket received unexpected start message");
-            return Err(AppError::StreamClosed);
-        }
+    let (stream, app_title) = match start_ws_stream(&mut user, &mut ws_receiver).await {
+        Ok(value) => value,
         Err(err) => {
-            error!(error = %err, "web socket protocol error");
-            return Err(AppError::StreamClosed);
+            if let Some(message) = ws_error_message(&err) {
+                if let Ok(text) = serde_json::to_string(&message) {
+                    let _ = ws_sender.text(text).await;
+                }
+                let _ = ws_sender.close(None).await;
+            }
+            return Err(err);
         }
     };
-    let stream_request = match serde_json::from_str::<WebSocketServerboundMessage>(&stream_request)
-    {
-        Ok(WebSocketServerboundMessage::Request(request)) => request,
-        Ok(message) => {
-            error!(message = ?message, "expected web socket stream request but got another message");
-            return Err(AppError::StreamClosed);
-        }
-        Err(err) => {
-            error!(error = %err, "failed to deserialize json");
-            return Err(AppError::StreamClosed);
-        }
-    };
-
-    // -- Get host
-    let host_id = HostId(stream_request.host_id);
-    let mut host = user.host(host_id).await?;
-
-    let mut client = host.use_moonlight_client(&mut user).await?;
-
-    let pair_status = host.is_paired(&mut user).await?;
-    if !matches!(pair_status, PairStatus::Paired) {
-        return Err(AppError::HostNotPaired);
-    }
-
-    // -- Get Apps
-    let app_id = AppId(stream_request.app_id);
-    let apps = client.app_list().await?;
-    let app_title = apps
-        .into_iter()
-        .find(|app| app.id == app_id)
-        .map(|app| app.title);
-
-    // -- Start stream
-    // get settings
-    let mut settings = MoonlightStreamSettings {
-        width: stream_request.width,
-        height: stream_request.height,
-        fps: stream_request.fps,
-        fps_x100: stream_request.fps * 100,
-        bitrate: stream_request.bitrate,
-        packet_size: PACKET_SIZE,
-        encryption_flags: EncryptionFlags::AUDIO | EncryptionFlags::FOUNDATION_MICROPHONE,
-        streaming_remotely: StreamingConfig::Auto,
-        sops: true,
-        hdr: stream_request.hdr,
-        supported_video_formats: resolve_supported_video_formats(
-            stream_request.supported_codecs,
-            stream_request.preferred_codecs,
-        ),
-        // TODO: color range?
-        color_space: ColorSpace::Rec709,
-        color_range: ColorRange::Limited,
-        local_audio_play_mode: stream_request.local_audio_play_mode,
-        audio_config: AudioConfig::STEREO,
-        gamepads_attached: ActiveGamepads::empty(),
-        gamepads_persist_after_disconnect: false,
-        // TODO: mic?
-        enable_mic: false,
-    };
-
-    // apply permissions
-    apply_role_restrictions(&permissions, &mut settings);
-
-    if settings.supported_video_formats.is_empty() {
-        error!(
-            supported_codecs = stream_request.supported_codecs,
-            preferred_codecs = stream_request.preferred_codecs,
-            "failed to start stream because no compatible video codec is available"
-        );
-        return Err(AppError::WebRtcClientCodecNotSupported);
-    }
-
-    // adjust settings
-    let info = client.server_info().await?;
-
-    settings.adjust_for_server(
-        info.app_version,
-        &info.gfe_version,
-        info.server_codec_mode_support,
-    )?;
-
-    info!(settings = ?settings, "starting stream");
-
-    // start stream
-    let stream = client
-        .start_stream(settings, VideoCapabilities::default(), app_id)
-        .await?;
-
-    info!("connected to host");
 
     // send stream start response
     let audio_setup = stream.audio_setup();
@@ -560,8 +459,150 @@ fn resolve_supported_video_formats(supported_codecs: u32, preferred_codecs: u32)
     }
 }
 
+async fn start_ws_stream(
+    user: &mut AuthenticatedUser,
+    ws_receiver: &mut MessageStream,
+) -> Result<(MoonlightStream, Option<String>), AppError> {
+    // See if the user is allowed to use web sockets
+    let permissions = user.role().await?.permissions().await?;
+    if !permissions.allow_transport_websockets {
+        return Err(AppError::Forbidden);
+    }
+
+    // Wait for stream request
+    let stream_request = select! {
+        _ = sleep(Duration::from_secs(10)) => {
+            return Err(AppError::StreamClosed);
+        }
+        request = ws_receiver.recv() => request
+    };
+
+    // Deserialize message
+    let stream_request = match stream_request.expect("stream request") {
+        Ok(Message::Text(text)) => text,
+        Ok(message) => {
+            error!(message = ?message, "web socket received unexpected start message");
+            return Err(AppError::StreamClosed);
+        }
+        Err(err) => {
+            error!(error = %err, "web socket protocol error");
+            return Err(AppError::StreamClosed);
+        }
+    };
+    let stream_request = match serde_json::from_str::<WebSocketServerboundMessage>(&stream_request)
+    {
+        Ok(WebSocketServerboundMessage::Request(request)) => request,
+        Ok(message) => {
+            error!(message = ?message, "expected web socket stream request but got another message");
+            return Err(AppError::StreamClosed);
+        }
+        Err(err) => {
+            error!(error = %err, "failed to deserialize json");
+            return Err(AppError::StreamClosed);
+        }
+    };
+
+    // -- Get host
+    let host_id = HostId(stream_request.host_id);
+    let mut host = user.host(host_id).await?;
+
+    let mut client = host.use_moonlight_client(user).await?;
+
+    let pair_status = host.is_paired(user).await?;
+    if !matches!(pair_status, PairStatus::Paired) {
+        return Err(AppError::HostNotPaired);
+    }
+
+    // -- Get Apps
+    let app_id = AppId(stream_request.app_id);
+    let apps = client.app_list().await?;
+    let app_title = apps
+        .into_iter()
+        .find(|app| app.id == app_id)
+        .map(|app| app.title);
+
+    // -- Start stream
+    // get settings
+    let mut settings = MoonlightStreamSettings {
+        width: stream_request.width,
+        height: stream_request.height,
+        fps: stream_request.fps,
+        fps_x100: stream_request.fps * 100,
+        bitrate: stream_request.bitrate,
+        packet_size: PACKET_SIZE,
+        encryption_flags: EncryptionFlags::AUDIO | EncryptionFlags::FOUNDATION_MICROPHONE,
+        streaming_remotely: StreamingConfig::Auto,
+        sops: true,
+        hdr: stream_request.hdr,
+        supported_video_formats: resolve_supported_video_formats(
+            stream_request.supported_codecs,
+            stream_request.preferred_codecs,
+        ),
+        // TODO: color range?
+        color_space: ColorSpace::Rec709,
+        color_range: ColorRange::Limited,
+        local_audio_play_mode: stream_request.local_audio_play_mode,
+        audio_config: AudioConfig::STEREO,
+        gamepads_attached: ActiveGamepads::empty(),
+        gamepads_persist_after_disconnect: false,
+        // TODO: mic?
+        enable_mic: false,
+    };
+
+    // apply permissions
+    apply_role_restrictions(&permissions, &mut settings);
+
+    if settings.supported_video_formats.is_empty() {
+        error!(
+            supported_codecs = stream_request.supported_codecs,
+            preferred_codecs = stream_request.preferred_codecs,
+            "failed to start stream because no compatible video codec is available"
+        );
+        return Err(AppError::WebRtcClientCodecNotSupported);
+    }
+
+    // adjust settings
+    let info = client.server_info().await?;
+
+    settings.adjust_for_server(
+        info.app_version,
+        &info.gfe_version,
+        info.server_codec_mode_support,
+    )?;
+
+    info!(settings = ?settings, "starting stream");
+
+    // start stream
+    let stream = client
+        .start_stream(settings, VideoCapabilities::default(), app_id)
+        .await?;
+
+    info!("connected to host");
+
+    Ok((stream, app_title))
+}
+
+fn ws_error_message(err: &AppError) -> Option<WebSocketClientboundMessage> {
+    let AppError::Moonlight(MoonlightError::StatusCode { code, reason }) = err else {
+        return None;
+    };
+
+    let status = HostStatusError {
+        code: *code,
+        reason: reason.clone(),
+    };
+    Some(WebSocketClientboundMessage::HostStatusError(status))
+}
+
 #[cfg(test)]
 mod tests {
+    use moonlight_common::types::error::Error as MoonlightError;
+
+    use crate::{
+        api::bindings::{HostStatusError, WebSocketClientboundMessage},
+        app::AppError,
+    };
+
     use super::*;
 
     #[test]
@@ -602,5 +643,46 @@ mod tests {
         let preferred = VideoFormats::AV1_MAIN8.bits();
 
         assert!(resolve_supported_video_formats(supported, preferred).is_empty());
+    }
+
+    #[test]
+    fn ws_error_message_serializes_moonlight_status_code() {
+        let err = AppError::Moonlight(MoonlightError::StatusCode {
+            code: 410,
+            reason: "App terminated.".to_string(),
+        });
+
+        let message = ws_error_message(&err).expect("status error message");
+        match &message {
+            WebSocketClientboundMessage::HostStatusError(status) => {
+                assert_eq!(
+                    status,
+                    &HostStatusError {
+                        code: 410,
+                        reason: "App terminated.".to_string(),
+                    }
+                );
+            }
+            other => panic!("unexpected ws message variant: {other:?}"),
+        }
+
+        let json: serde_json::Value =
+            serde_json::to_value(&message).expect("serialize HostStatusError");
+        assert_eq!(
+            json,
+            serde_json::json!({
+                "HostStatusError": {
+                    "code": 410,
+                    "reason": "App terminated."
+                }
+            })
+        );
+    }
+
+    #[test]
+    fn ws_error_message_ignores_non_status_errors() {
+        let err = AppError::Moonlight(MoonlightError::ConnectionFailed);
+        assert!(ws_error_message(&err).is_none());
+        assert!(ws_error_message(&AppError::HostNotPaired).is_none());
     }
 }

@@ -1,8 +1,9 @@
-import { App, DeleteHostQuery, DeleteUserRequest, DetailedHost, DetailedUser, GetAppImageQuery, GetAppsQuery, GetAppsResponse, GetHostQuery, GetHostResponse, GetHostsResponse, GetUserQuery, GetUsersResponse, PatchUserRequest, PostCancelRequest, PostCancelResponse, PostLoginRequest, PostPairRequest, PostPairResponse1, PostPairResponse2, PostUserRequest, PostWakeUpRequest, PostHostRequest, PostHostResponse, UndetailedHost, PatchHostRequest, GetRolesResponse, GetRoleResponse, GetRoleQuery, DeleteRoleQuery, PatchRoleRequest, PostRoleResponse, PostRoleRequest, DetailedRole, PutDefaultUserRequest, PutDefaultRoleRequest, GetDefaultRoleResponse, GetDefaultUserResponse, } from "./api_bindings"
+import { App, DeleteHostQuery, DeleteUserRequest, DetailedHost, DetailedUser, GetAppImageQuery, GetAppsQuery, GetAppsResponse, GetHostQuery, GetHostResponse, GetHostsResponse, GetUserQuery, GetUsersResponse, HostStatusError, PatchUserRequest, PostCancelRequest, PostCancelResponse, PostLoginRequest, PostPairRequest, PostPairResponse1, PostPairResponse2, PostUserRequest, PostWakeUpRequest, PostHostRequest, PostHostResponse, UndetailedHost, PatchHostRequest, GetRolesResponse, GetRoleResponse, GetRoleQuery, DeleteRoleQuery, PatchRoleRequest, PostRoleResponse, PostRoleRequest, DetailedRole, PutDefaultUserRequest, PutDefaultRoleRequest, GetDefaultRoleResponse, GetDefaultUserResponse, } from "./api_bindings"
 import { showNotification } from "./component/notification"
 import { showMessage, showModal } from "./component/modal/index"
 import { ApiUserPasswordPrompt } from "./component/modal/login"
 import { buildUrl } from "./config_"
+import { parseHostStatusError } from "./stream/host_status"
 import { WebRtcLinkHeader_Tags, webrtcLinkHeaderParse } from "./uniffi/moonlight_common_bindings"
 
 // IMPORTANT: this should be a bit bigger than the moonlight-common reqwest backend timeout if some hosts are offline!
@@ -157,11 +158,13 @@ function buildRequest(api: Api, endpoint: string, method: string, init?: ApiFetc
 
 export class FetchError extends Error {
     private response?: Response
+    private hostStatusError: HostStatusError | null
 
 
-    constructor(message: string, response?: Response) {
+    constructor(message: string, response?: Response, hostStatusError: HostStatusError | null = null) {
         super(message)
         this.response = response
+        this.hostStatusError = hostStatusError
     }
 
     static create(type: "timeout", endpoint: string, method: string): Promise<FetchError>
@@ -173,9 +176,17 @@ export class FetchError extends Error {
             return new FetchError(`failed to fetch ${method} at ${endpoint} because of timeout`)
         } else if (type == "failed") {
             const response = responseOrError as Response
-            const text = await response.text()
+            let text = ""
+            if (!response.bodyUsed) {
+                try {
+                    text = await response.text()
+                } catch {
+                    text = ""
+                }
+            }
+            const hostStatusError = parseHostStatusError(text || reason || "")
 
-            return new FetchError(`failed to fetch ${method} at ${endpoint} with "${response.statusText}"(${response?.status}) ${text ? `and response ${text}` : ""} ${reason ? `because of ${reason}` : ""}`, response)
+            return new FetchError(`failed to fetch ${method} at ${endpoint} with "${response.statusText}"(${response?.status}) ${text ? `and response ${text}` : ""} ${reason ? `because of ${reason}` : ""}`, response, hostStatusError)
         } else if (type == "unknown") {
             const error = responseOrError as Error
             return new FetchError(`failed to fetch ${method} at ${endpoint} because of ${error}`)
@@ -186,6 +197,10 @@ export class FetchError extends Error {
 
     getResponse(): Response | null {
         return this.response ?? null
+    }
+
+    getHostStatusError(): HostStatusError | null {
+        return this.hostStatusError
     }
 }
 
@@ -546,8 +561,7 @@ export async function apiWebRTCOffer(api: Api, offerSdp: string): Promise<WebRTC
 
     // 201 == Created
     if (response.status != 201) {
-        const reason = await response.text()
-        throw await FetchError.create("failed", ENDPOINT, POST, response, reason)
+        throw await FetchError.create("failed", ENDPOINT, POST, response)
     }
 
     // Get sdp

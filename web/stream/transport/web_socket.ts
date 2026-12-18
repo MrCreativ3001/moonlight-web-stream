@@ -1,5 +1,5 @@
 import { Api } from "../../api"
-import { WebSocketChannel, WebSocketClientboundMessage, WebSocketServerboundMessage } from "../../api_bindings"
+import { HostStatusError, WebSocketChannel, WebSocketClientboundMessage, WebSocketServerboundMessage } from "../../api_bindings"
 import { ClientInputEvent, ControlPacket, ControlPacketConfig, controlPacketDeserialize, controlPacketSerialize, InputBatcher, PacketDirection } from "../../uniffi/moonlight_common_bindings"
 import { globalObject } from "../../util"
 import { Logger } from "../log"
@@ -27,6 +27,7 @@ export class WebSocketTransport implements Transport {
     private onConnected: Promise<void> = new Promise(resolve => this.internalOnConnect = resolve)
 
     private connectData: TransportConnectData | null = null
+    private hostStatusError: HostStatusError | null = null
 
     constructor(api: Api, logger?: Logger) {
         this.logger = logger
@@ -110,6 +111,10 @@ export class WebSocketTransport implements Transport {
                         rttVarianceMs: relayRtt.rtt_variance_ms
                     }
                 }
+            } else if ("HostStatusError" in message) {
+                this.hostStatusError = message.HostStatusError
+                this.logger?.debug(`received host status error: ${JSON.stringify(this.hostStatusError)}`)
+                this.close()
             }
         } else if (data instanceof ArrayBuffer) {
             const view = new Uint8Array(data)
@@ -258,10 +263,15 @@ export class WebSocketTransport implements Transport {
         return await this.onPongPromise
     }
 
+    getHostStatusError(): HostStatusError | null {
+        return this.hostStatusError
+    }
+
     private dispatchedClosed: boolean = false
     async close(): Promise<void> {
         this.ws.close()
         if (!this.dispatchedClosed && this.onclose) {
+            this.dispatchedClosed = true
             if (this.wasConnected) {
                 this.onclose("failed")
             } else {

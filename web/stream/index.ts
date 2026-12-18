@@ -1,4 +1,4 @@
-import { Api, apiWebRTCConfiguration, apiWebRTCOffer } from "../api"
+import { Api, apiWebRTCConfiguration, apiWebRTCOffer, FetchError } from "../api"
 import { Component } from "../component/index"
 import { Settings, TransportType } from "../component/settings_menu"
 import { ControlPacket, ControlPacket_Tags, TerminationReason_Tags, VideoFormats } from "../uniffi/moonlight_common_bindings"
@@ -14,10 +14,11 @@ import { WebRTCTransport } from "./transport/webrtc"
 import { allVideoCodecs, andVideoCodecs, emptyVideoCodecs, hasAnyCodec } from "./video"
 import { VideoRenderer, VideoRendererSetup } from "./video/index"
 import { querySupportedDataVideoCodecs, selectVideoPipeline, VideoPipelineOptions } from "./video/pipeline"
-import { StreamPermissions } from "../api_bindings"
+import { HostStatusError, StreamPermissions } from "../api_bindings"
 import { selectAudioPipeline } from "./audio/pipeline"
 import { MicrophonePipe } from "./audio/microphone_pipe"
 import { showNotification } from "../component/notification"
+import { resolveHostStatusAction } from "./host_status"
 
 export type ExecutionEnvironment = {
     main: boolean
@@ -277,9 +278,16 @@ export class Stream implements Component {
             // Apply answer
             await transport.setAnswer(answer)
         } catch (error) {
-            this.debugLog(`failed to connect using webrtc because ${error}`)
-
             await transport.close()
+
+            if (error instanceof FetchError) {
+                const hostStatusError = error.getHostStatusError()
+                if (hostStatusError) {
+                    return this.handleHostStatusError(hostStatusError)
+                }
+            }
+
+            this.debugLog(`failed to connect using webrtc because ${error}`)
             return "failednoconnect"
         }
 
@@ -344,8 +352,12 @@ export class Stream implements Component {
         ])
 
         if (typeof connectData == "string") {
-            this.debugLog(`web socket connection failed: ${connectData}`)
+            const hostStatusError = transport.getHostStatusError()
             await transport.close()
+            if (hostStatusError) {
+                return this.handleHostStatusError(hostStatusError)
+            }
+            this.debugLog(`web socket connection failed: ${connectData}`)
             // connection failed
             return connectData
         }
@@ -354,6 +366,22 @@ export class Stream implements Component {
         this.onConnect(connectData)
 
         return await onClose
+    }
+
+    private handleHostStatusError(error: HostStatusError): TransportShutdown {
+        const action = resolveHostStatusAction(error)
+        if (action.type == "gracefulEnd") {
+            this.debugLog(`Host ended stream (status ${error.code}): ${action.message}`)
+
+            const event: InfoEvent = new CustomEvent("stream-info", {
+                detail: { type: "streamEnded", graceful: true, message: action.message }
+            })
+            this.eventTarget.dispatchEvent(event)
+            return "disconnect"
+        }
+
+        this.debugLog(action.message, { type: "fatalDescription" })
+        return "disconnect"
     }
 
     private async onConnect(connectData: TransportConnectData) {

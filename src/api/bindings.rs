@@ -455,11 +455,19 @@ pub struct WebSocketStreamRequest {
     pub preferred_codecs: u32,
 }
 
+#[derive(Serialize, Deserialize, Debug, TS, Clone, PartialEq, Eq)]
+#[ts(export, export_to = EXPORT_PATH)]
+pub struct HostStatusError {
+    pub code: i32,
+    pub reason: String,
+}
+
 #[derive(Serialize, Deserialize, Debug, TS)]
 #[ts(export, export_to = EXPORT_PATH)]
 pub enum WebSocketClientboundMessage {
     Response(WebSocketStreamResponse),
     Stats(StreamStatsClientboundMessage),
+    HostStatusError(HostStatusError),
 }
 #[derive(Serialize, Deserialize, Debug, TS)]
 #[ts(export, export_to = EXPORT_PATH)]

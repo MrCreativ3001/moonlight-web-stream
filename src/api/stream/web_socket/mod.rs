@@ -31,9 +31,13 @@ use moonlight_common::{
     },
 };
 use tokio::{
+    net::TcpStream,
     select,
-    sync::mpsc::{UnboundedSender, unbounded_channel},
-    time::{Instant, interval, sleep},
+    sync::{
+        mpsc::{UnboundedSender, unbounded_channel},
+        watch,
+    },
+    time::{Instant, interval, sleep, timeout},
 };
 use tracing::{Instrument, debug, debug_span, error, info, instrument, trace, warn};
 
@@ -154,6 +158,13 @@ async fn handle_ws(
         return Err(AppError::HostNotPaired);
     }
 
+    let host_details = host.detailed_host(&mut user).await?;
+    let probe_port = host_details
+        .http_port
+        .checked_add(1)
+        .ok_or(AppError::BadRequest)?;
+    let probe_address = host_details.address;
+
     // -- Get Apps
     let app_id = AppId(stream_request.app_id);
     let apps = client.app_list().await?;
@@ -259,7 +270,16 @@ async fn handle_ws(
     }
 
     // main loop
-    if let Err(err) = ws_loop(ws_channel_sender, ws_receiver, stream, control_config).await {
+    if let Err(err) = ws_loop(
+        ws_channel_sender,
+        ws_receiver,
+        stream,
+        control_config,
+        probe_address,
+        probe_port,
+    )
+    .await
+    {
         error!(error = %err, "web socket main loop errored, closing stream");
     }
 
@@ -271,8 +291,37 @@ async fn ws_loop(
     mut ws_receiver: MessageStream,
     mut stream: MoonlightStream,
     control_config: ControlPacketConfig,
+    probe_address: String,
+    probe_port: u16,
 ) -> Result<(), AppError> {
     let mut relay_stats_ticker = pin!(interval(Duration::from_secs(1)));
+
+    let (rtt_tx, mut rtt_rx) = watch::channel(None::<u32>);
+    let probe_task = spawn(async move {
+        let mut probe_ticker = interval(Duration::from_millis(250));
+        probe_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+
+        loop {
+            select! {
+                _ = probe_ticker.tick() => {
+                    let started = Instant::now();
+                    if let Ok(Ok(connection)) = timeout(
+                        Duration::from_millis(200),
+                        TcpStream::connect((probe_address.as_str(), probe_port)),
+                    )
+                    .await
+                    {
+                        drop(connection);
+                        let rtt_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+                        if rtt_tx.send(Some(rtt_ms)).is_err() {
+                            break;
+                        }
+                    }
+                }
+                _ = rtt_tx.closed() => break,
+            }
+        }
+    });
 
     let mut ping_ticker = pin!(interval(Duration::from_millis(100)));
     let mut delay_controller = DelayController::default();
@@ -432,23 +481,17 @@ async fn ws_loop(
                     warn!("failed to send ping");
                 }
             }
-            // relay stats
+            // host-to-relay TCP connect RTT
             _ = relay_stats_ticker.tick() => {
-                let rtt = match stream.estimated_rtt() {
-                    Ok(value) => value,
-                    Err(err) => {
-                        warn!(error = %err, "failed to send rtt to client");
-                        break;
-                    }
-                };
-
-                send_ws_message(
-                    &mut ws_sender,
-                    WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::RelayRtt {
-                        rtt_ms: rtt.rtt.as_millis() as u32,
-                        rtt_variance_ms: rtt.rtt_variance.as_millis() as u32,
-                    })
-                );
+                if let Some(rtt_ms) = *rtt_rx.borrow() {
+                    send_ws_message(
+                        &mut ws_sender,
+                        WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::RelayRtt {
+                            rtt_ms,
+                            rtt_variance_ms: 0,
+                        })
+                    );
+                }
             }
             // Handle incoming ws requests
             result = ws_receiver.recv(), if !ws_stopped => {
@@ -511,6 +554,8 @@ async fn ws_loop(
             }
         }
     }
+
+    probe_task.abort();
 
     Ok(())
 }

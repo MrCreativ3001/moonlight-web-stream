@@ -296,8 +296,10 @@ async fn ws_loop(
 ) -> Result<(), AppError> {
     let mut relay_stats_ticker = pin!(interval(Duration::from_secs(1)));
 
-    let (rtt_tx, mut rtt_rx) = watch::channel(None::<u32>);
+    let (rtt_tx, mut rtt_rx) = watch::channel(None::<(f64, f64)>);
     let probe_task = spawn(async move {
+        let mut previous_rtt_ms = None::<f64>;
+        let mut jitter_ms = 0.0_f64;
         let mut probe_ticker = interval(Duration::from_millis(250));
         probe_ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
@@ -312,8 +314,14 @@ async fn ws_loop(
                     .await
                     {
                         drop(connection);
-                        let rtt_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
-                        if rtt_tx.send(Some(rtt_ms)).is_err() {
+                        let rtt_ms = started.elapsed().as_secs_f64() * 1000.0;
+                        if let Some(previous_rtt_ms) = previous_rtt_ms {
+                            let variation_ms = (rtt_ms - previous_rtt_ms).abs();
+                            jitter_ms += (variation_ms - jitter_ms) / 16.0;
+                        }
+                        previous_rtt_ms = Some(rtt_ms);
+
+                        if rtt_tx.send(Some((rtt_ms, jitter_ms))).is_err() {
                             break;
                         }
                     }
@@ -483,12 +491,12 @@ async fn ws_loop(
             }
             // host-to-relay TCP connect RTT
             _ = relay_stats_ticker.tick() => {
-                if let Some(rtt_ms) = *rtt_rx.borrow() {
+                if let Some((rtt_ms, rtt_jitter_ms)) = *rtt_rx.borrow() {
                     send_ws_message(
                         &mut ws_sender,
                         WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::RelayRtt {
                             rtt_ms,
-                            rtt_variance_ms: 0,
+                            rtt_jitter_ms,
                         })
                     );
                 }

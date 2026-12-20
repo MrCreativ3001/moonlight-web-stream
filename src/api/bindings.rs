@@ -422,7 +422,7 @@ pub enum StreamStatsServerboundMessage {
 #[ts(export, export_to = EXPORT_PATH)]
 pub enum StreamStatsClientboundMessage {
     Pong(u32),
-    RelayRtt { rtt_ms: u32, rtt_variance_ms: u32 },
+    RelayRtt { rtt_ms: f64, rtt_jitter_ms: f64 },
 }
 
 ts_consts!(

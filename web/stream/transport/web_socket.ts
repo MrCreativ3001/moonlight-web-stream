@@ -107,7 +107,7 @@ export class WebSocketTransport implements Transport {
                     const relayRtt = message.Stats.RelayRtt
                     this.relayStats = {
                         rttMs: relayRtt.rtt_ms,
-                        rttVarianceMs: relayRtt.rtt_variance_ms
+                        rttJitterMs: relayRtt.rtt_jitter_ms
                     }
                 }
             }
@@ -199,7 +199,7 @@ export class WebSocketTransport implements Transport {
         return null
     }
 
-    private relayStats: { rttMs: number, rttVarianceMs: number } | null = null
+    private relayStats: { rttMs: number, rttJitterMs: number } | null = null
     async getStats(): Promise<Record<string, StatValue>> {
         const out: Record<string, StatValue> = {}
 
@@ -210,9 +210,14 @@ export class WebSocketTransport implements Transport {
 
         if (this.relayStats) {
             out.hostToRelayRttMs = this.relayStats.rttMs
-            out.hostToRelayRttVarianceMs = this.relayStats.rttVarianceMs
+            out.hostToRelayRttJitterMs = this.relayStats.rttJitterMs
         }
-        out.relayToClientRttMs = await this.doPing()
+        const relayToClientRttMs = await this.doPing()
+        out.relayToClientRttMs = relayToClientRttMs
+
+        if (this.relayStats) {
+            out.totalRttMs = this.relayStats.rttMs + relayToClientRttMs
+        }
 
         return out
     }

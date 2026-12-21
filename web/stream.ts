@@ -635,8 +635,10 @@ class ViewerApp implements Component {
             if (!this.isFullscreen()) {
                 try {
                     await body.requestFullscreen({
-                        navigationUI: "hide"
-                    })
+                        navigationUI: "hide",
+                        // Firefox 151+: a short ESC goes to the stream, holding ESC exits fullscreen
+                        keyboardLock: "browser"
+                    } as FullscreenOptions)
                 } catch (e) {
                     console.warn("failed to request fullscreen", e)
                 }

@@ -140,6 +140,10 @@ jobs:
       with:
         name: moonlight-web-static
         path: static
+
+    - name: Package
+      run: |
+        mv target/${{ matrix.target }}/release/web-server${{ matrix.app-suffix }} web-server${{ matrix.app-suffix }}
   
     # Upload final build
     - name: Upload build artifact

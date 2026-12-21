@@ -175,7 +175,10 @@ async fn handle_ws(
         streaming_remotely: StreamingConfig::Auto,
         sops: true,
         hdr: stream_request.hdr,
-        supported_video_formats: VideoFormats::from_bits_retain(stream_request.supported_codecs),
+        supported_video_formats: resolve_supported_video_formats(
+            stream_request.supported_codecs,
+            stream_request.preferred_codecs,
+        ),
         // TODO: color range?
         color_space: ColorSpace::Rec709,
         color_range: ColorRange::Limited,
@@ -189,6 +192,15 @@ async fn handle_ws(
 
     // apply permissions
     apply_role_restrictions(&permissions, &mut settings);
+
+    if settings.supported_video_formats.is_empty() {
+        error!(
+            supported_codecs = stream_request.supported_codecs,
+            preferred_codecs = stream_request.preferred_codecs,
+            "failed to start stream because no compatible video codec is available"
+        );
+        return Err(AppError::WebRtcClientCodecNotSupported);
+    }
 
     // adjust settings
     let info = client.server_info().await?;
@@ -535,4 +547,60 @@ fn send_ws_message(
     }
 
     true
+}
+
+fn resolve_supported_video_formats(supported_codecs: u32, preferred_codecs: u32) -> VideoFormats {
+    let supported = VideoFormats::from_bits_retain(supported_codecs);
+    let preferred = VideoFormats::from_bits_retain(preferred_codecs);
+
+    if preferred.is_empty() {
+        supported
+    } else {
+        supported & preferred
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preferred_codecs_zero_uses_all_supported_codecs() {
+        let supported = (VideoFormats::H264 | VideoFormats::H265 | VideoFormats::AV1_MAIN8).bits();
+
+        assert_eq!(
+            resolve_supported_video_formats(supported, 0),
+            VideoFormats::H264 | VideoFormats::H265 | VideoFormats::AV1_MAIN8
+        );
+    }
+
+    #[test]
+    fn preferred_codecs_filters_supported_codecs() {
+        let supported = 63233;
+        let preferred = (VideoFormats::H264 | VideoFormats::H264_HIGH8_444).bits();
+
+        let resolved = resolve_supported_video_formats(supported, preferred);
+        assert_eq!(resolved, VideoFormats::H264);
+        assert!(!resolved.contains(VideoFormats::AV1_MAIN8));
+        assert!(!resolved.contains(VideoFormats::H265));
+    }
+
+    #[test]
+    fn preferred_codecs_does_not_enable_unsupported_codecs() {
+        let supported = VideoFormats::H264.bits();
+        let preferred = (VideoFormats::H264 | VideoFormats::AV1_MAIN8).bits();
+
+        assert_eq!(
+            resolve_supported_video_formats(supported, preferred),
+            VideoFormats::H264
+        );
+    }
+
+    #[test]
+    fn preferred_codecs_disjoint_from_supported_returns_empty() {
+        let supported = VideoFormats::H264.bits();
+        let preferred = VideoFormats::AV1_MAIN8.bits();
+
+        assert!(resolve_supported_video_formats(supported, preferred).is_empty());
+    }
 }

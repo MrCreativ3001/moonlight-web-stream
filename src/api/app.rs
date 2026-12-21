@@ -5,6 +5,7 @@ use actix_web::{
     web::{Json, Query},
 };
 use sha2::{Digest, Sha256};
+use tracing::debug;
 
 use crate::app::{
     AppError,
@@ -52,7 +53,10 @@ async fn get_app_image(
 
     let mut hasher = Sha256::new();
     hasher.update(&image);
-    let etag = format!("\"{:x}\"", hasher.finalize());
+    let hash = hasher.finalize();
+    let hash_hex = hex::encode(hash);
+
+    let etag = format!("\"{}\"", hash_hex);
 
     let cache_control = "private, no-cache, must-revalidate";
 
@@ -60,6 +64,8 @@ async fn get_app_image(
         && if_none_match.to_str().ok() == Some(&etag)
         && !query.force_refresh
     {
+        debug!("image not modified, the client should have cached the image");
+
         return Ok(HttpResponse::NotModified()
             .insert_header((header::ETAG, etag))
             .finish());

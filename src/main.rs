@@ -27,8 +27,8 @@ use actix_web::{
     App as ActixApp, HttpServer,
     body::MessageBody,
     dev::{ServiceRequest, ServiceResponse},
-    http::header::HeaderMap,
-    middleware::{self},
+    http::header::{self, HeaderMap, HeaderValue},
+    middleware::{self, Next},
     web::{Data, scope},
 };
 use tracing::{error, info, trace};
@@ -282,15 +282,7 @@ async fn start(config: Config) -> Result<(), anyhow::Error> {
                 .service(
                     scope(&url_path_prefix)
                         .app_data(app.clone())
-                        .wrap(
-                            middleware::DefaultHeaders::new()
-                                .add((
-                                    "Cache-Control",
-                                    "no-store, no-cache, must-revalidate, private",
-                                ))
-                                .add(("Pragma", "no-cache"))
-                                .add(("Expires", "0")),
-                        )
+                        .wrap(middleware::from_fn(no_cache_middleware))
                         .service(api_service())
                         .service(web_config_js_service())
                         .service(web_service()),
@@ -329,6 +321,32 @@ async fn start(config: Config) -> Result<(), anyhow::Error> {
     }
 
     Ok(())
+}
+
+/// Disable caching for everything except the image endpoint
+async fn no_cache_middleware(
+    req: ServiceRequest,
+    next: Next<impl MessageBody>,
+) -> Result<ServiceResponse<impl MessageBody>, actix_web::Error> {
+    let is_image_endpoint = req.path().ends_with("/api/app/image");
+
+    let fut = next.call(req);
+    let mut res = fut.await?;
+
+    if is_image_endpoint {
+        return Ok(res);
+    }
+
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("no-store, no-cache, must-revalidate, private"),
+    );
+    res.headers_mut()
+        .insert(header::PRAGMA, HeaderValue::from_static("no-cache"));
+    res.headers_mut()
+        .insert(header::EXPIRES, HeaderValue::from_static("0"));
+
+    Ok(res)
 }
 
 fn random_bytes(bytes: &mut [u8]) -> Result<(), AppError> {

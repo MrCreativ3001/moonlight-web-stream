@@ -91,6 +91,7 @@ export type ApiFetchInit = {
     query?: any,
     noTimeout?: boolean,
     keepalive?: boolean,
+    allowCaching?: boolean,
 } & (
         { json?: any, }
         | { sdp?: string }
@@ -121,6 +122,13 @@ function buildRequest(api: Api, endpoint: string, method: string, init?: ApiFetc
         url = `${api.host_url}${endpoint}${queryString}`
     }
 
+    let cache: RequestCache
+    if (init?.allowCaching) {
+        cache = "no-cache"
+    } else {
+        cache = "no-store"
+    }
+
     const headers: any = {};
 
     if (api.bearer) {
@@ -145,7 +153,8 @@ function buildRequest(api: Api, endpoint: string, method: string, init?: ApiFetc
         method: method,
         headers,
         body,
-        credentials: "include"
+        credentials: "include",
+        cache,
     }
 
     if (init?.keepalive) {
@@ -475,7 +484,8 @@ export async function apiGetApps(api: Api, query: GetAppsQuery): Promise<Array<A
 export async function apiGetAppImage(api: Api, query: GetAppImageQuery): Promise<Blob> {
     const response = await fetchApi(api, "/app/image", GET, {
         query,
-        response: "ignore"
+        response: "ignore",
+        allowCaching: true,
     },
         60000)
 

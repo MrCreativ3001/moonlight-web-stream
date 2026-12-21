@@ -38,8 +38,50 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-  build:
-    needs: test
+  build-web:
+    name: Build Web/WASM
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: recursive
+
+      # Install rust
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+
+      # Install npm
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 26
+          cache: npm
+
+      # Install wasm bindgen
+      - name: Install cargo-binstall
+        uses: cargo-bins/cargo-binstall@main
+      - name: Install Wasm-Bindgen
+        run: cargo binstall --no-confirm --force --locked wasm-bindgen-cli@0.2.128
+
+      # Install npm dependencies
+      - name: Install dependencies
+        run: npm ci
+
+      # Build the npm project
+      - name: Build web
+        run: npm run build
+
+      # Upload the final build
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: moonlight-web-static
+          path: dist/
+
+  build-binary:
+    needs: [test, build-web]
     strategy:
       fail-fast: false
       matrix:
@@ -69,19 +111,13 @@ jobs:
       with:
         submodules: recursive
   
-    # Install node
-    - uses: actions/setup-node@v6
-      with:
-        node-version: 26
-        cache: npm
-  
     # Install Rust
     - uses: actions-rust-lang/setup-rust-toolchain@v1
     - uses: Swatinem/rust-cache@v2
       with:
         shared-key: cross-${{ matrix.target }}
   
-    # Install cross, wasm-bindgen
+    # Install cross
     - name: Install cargo-binstall
       uses: cargo-bins/cargo-binstall@main
     - name: Install Cross
@@ -89,8 +125,6 @@ jobs:
       env:
         RUSTFLAGS: "-A semicolon-in-expressions-from-non-local-macros"
       if: matrix.runner == null
-    - name: Install Wasm-Bindgen
-      run: cargo binstall --no-confirm --force --locked wasm-bindgen-cli@0.2.128
 
     # Build
     - name: Build with cargo
@@ -100,15 +134,14 @@ jobs:
       if: matrix.runner == null
       run: cross build --locked --release --target ${{ matrix.target }}
 
-    - name: Build
-      run: |
-        rm -rf web-server
-        mv target/${{ matrix.target }}/release/web-server${{ matrix.app-suffix }} web-server${{ matrix.app-suffix }}
-
-        npm ci
-        npm run build
-        mv dist static
+    # Download static web
+    - name: Download web artifact
+      uses: actions/download-artifact@v5
+      with:
+        name: moonlight-web-static
+        path: static
   
+    # Upload final build
     - name: Upload build artifact
       uses: actions/upload-artifact@v7
       with:

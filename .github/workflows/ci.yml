@@ -80,7 +80,7 @@ jobs:
           name: moonlight-web-static
           path: dist/
 
-  build-binary:
+  build:
     needs: [test, build-web]
     strategy:
       fail-fast: false

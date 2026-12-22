@@ -2,8 +2,9 @@ use std::{pin::pin, time::Duration};
 
 use crate::api::{
     bindings::{
-        PairStatus, StreamStatsClientboundMessage, StreamStatsServerboundMessage, WebSocketChannel,
-        WebSocketClientboundMessage, WebSocketServerboundMessage, WebSocketStreamResponse,
+        HostError, PairStatus, StreamStatsClientboundMessage, StreamStatsServerboundMessage,
+        WebSocketChannel, WebSocketClientboundMessage, WebSocketServerboundMessage,
+        WebSocketStreamResponse,
     },
     stream::{
         PACKET_SIZE, apply_role_restrictions,
@@ -11,7 +12,7 @@ use crate::api::{
     },
 };
 use actix_web::{Error, HttpRequest, HttpResponse, get, rt::spawn, web::Payload};
-use actix_ws::{Message, MessageStream, Session};
+use actix_ws::{Message, MessageStream};
 use bytes::Bytes;
 use moonlight_common::{
     proto::stream::{
@@ -27,6 +28,7 @@ use moonlight_common::{
             ActiveGamepads,
             packet::{ControlPacket, ControlPacketConfig, PacketDirection},
         },
+        error::Error as MoonlightError,
         video::{ColorRange, ColorSpace, ServerFrameType, VideoCapabilities, VideoFormats},
     },
 };
@@ -80,14 +82,59 @@ pub async fn web_socket_stream(
     }
 
     // upgrade connection to web socket connection
-    let (res, ws_sender, ws_receiver) = actix_ws::handle(&req, body_stream)?;
+    let (res, mut ws_sender, ws_receiver) = actix_ws::handle(&req, body_stream)?;
+
+    // Create custom send task
+    let (mut ws_channel_sender, mut ws_channel_receiver) = unbounded_channel();
+    spawn(
+        async move {
+            while let Some(data) = ws_channel_receiver.recv().await {
+                match data {
+                    WsData::Bytes(bytes) | WsData::Video(bytes) => {
+                        if ws_sender.binary(bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                    WsData::Text(text) => {
+                        if ws_sender.text(text).await.is_err() {
+                            break;
+                        }
+                    }
+                    WsData::Ping(bytes) => {
+                        if ws_sender.ping(&bytes).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            }
+
+            debug!("stopped web socket sending task");
+        }
+        .instrument(debug_span!("ws_sender")),
+    );
 
     spawn(
         async move {
-            match handle_ws(user, ws_sender, ws_receiver).await {
+            match handle_ws(user, &mut ws_channel_sender, ws_receiver).await {
                 Ok(_) => {}
                 Err(err) => {
                     error!(error = %err, "stream failed");
+
+                    if let AppError::Moonlight(MoonlightError::StatusCode { code, reason }) = err
+                        && !send_ws_message(
+                            &mut ws_channel_sender,
+                            WebSocketClientboundMessage::HostError(HostError {
+                                code,
+                                reason: if reason.is_empty() {
+                                    None
+                                } else {
+                                    Some(reason)
+                                },
+                            }),
+                        )
+                    {
+                        debug!("failed to send error back to client");
+                    }
                 }
             }
         }
@@ -99,7 +146,7 @@ pub async fn web_socket_stream(
 
 async fn handle_ws(
     mut user: AuthenticatedUser,
-    mut ws_sender: Session,
+    ws_sender: &mut UnboundedSender<WsData>,
     mut ws_receiver: MessageStream,
 ) -> Result<(), AppError> {
     let control_config = create_control_packet_config();
@@ -236,42 +283,14 @@ async fn handle_ws(
     });
     info!(response = ?response, "sending response to client");
 
-    let (mut ws_channel_sender, mut ws_channel_receiver) = unbounded_channel();
-    spawn(
-        async move {
-            while let Some(data) = ws_channel_receiver.recv().await {
-                match data {
-                    WsData::Bytes(bytes) | WsData::Video(bytes) => {
-                        if ws_sender.binary(bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                    WsData::Text(text) => {
-                        if ws_sender.text(text).await.is_err() {
-                            break;
-                        }
-                    }
-                    WsData::Ping(bytes) => {
-                        if ws_sender.ping(&bytes).await.is_err() {
-                            break;
-                        }
-                    }
-                }
-            }
-
-            debug!("stopped web socket sending task");
-        }
-        .instrument(debug_span!("ws_sender")),
-    );
-
     // send response
-    if !send_ws_message(&mut ws_channel_sender, response) {
+    if !send_ws_message(ws_sender, response) {
         error!("failed to send web socket stream response");
         return Err(AppError::StreamClosed);
     }
 
     // main loop
-    if let Err(err) = ws_loop(ws_channel_sender, ws_receiver, stream, control_config).await {
+    if let Err(err) = ws_loop(ws_sender, ws_receiver, stream, control_config).await {
         error!(error = %err, "web socket main loop errored, closing stream");
     }
 
@@ -279,7 +298,7 @@ async fn handle_ws(
 }
 
 async fn ws_loop(
-    mut ws_sender: UnboundedSender<WsData>,
+    ws_sender: &mut UnboundedSender<WsData>,
     mut ws_receiver: MessageStream,
     mut stream: MoonlightStream,
     control_config: ControlPacketConfig,
@@ -455,7 +474,7 @@ async fn ws_loop(
                 };
 
                 send_ws_message(
-                    &mut ws_sender,
+                    ws_sender,
                     WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::RelayRtt {
                         rtt_ms: rtt.rtt.as_millis() as u32,
                         rtt_variance_ms: rtt.rtt_variance.as_millis() as u32,
@@ -503,7 +522,7 @@ async fn ws_loop(
                         if let WebSocketServerboundMessage::Stats(StreamStatsServerboundMessage::Ping(id)) =
                             message
                         {
-                            send_ws_message(&mut ws_sender, WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::Pong(id)));
+                            send_ws_message(ws_sender, WebSocketClientboundMessage::Stats(StreamStatsClientboundMessage::Pong(id)));
                         }
                     }
                     Message::Pong(bytes) => {

@@ -110,6 +110,10 @@ export class WebSocketTransport implements Transport {
                         rttVarianceMs: relayRtt.rtt_variance_ms
                     }
                 }
+            } else if ("HostError" in message) {
+                this.logger?.debug(`Host failed with code ${message.HostError.code}${message.HostError.reason ? `: ${message.HostError.reason}` : ""}`, { type: "fatalDescription" })
+
+                this.close()
             }
         } else if (data instanceof ArrayBuffer) {
             const view = new Uint8Array(data)

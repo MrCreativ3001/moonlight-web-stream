@@ -277,7 +277,7 @@ export class Stream implements Component {
             // Apply answer
             await transport.setAnswer(answer)
         } catch (error) {
-            this.debugLog(`failed to connect using webrtc because ${error}`)
+            this.debugLog(`failed to connect using webrtc because ${error}`, { type: "ifErrorDescription" })
 
             await transport.close()
             return "failednoconnect"

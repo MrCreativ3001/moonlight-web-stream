@@ -1,4 +1,4 @@
-import { App, DeleteHostQuery, DeleteUserRequest, DetailedHost, DetailedUser, GetAppImageQuery, GetAppsQuery, GetAppsResponse, GetHostQuery, GetHostResponse, GetHostsResponse, GetUserQuery, GetUsersResponse, PatchUserRequest, PostCancelRequest, PostCancelResponse, PostLoginRequest, PostPairRequest, PostPairResponse1, PostPairResponse2, PostUserRequest, PostWakeUpRequest, PostHostRequest, PostHostResponse, UndetailedHost, PatchHostRequest, GetRolesResponse, GetRoleResponse, GetRoleQuery, DeleteRoleQuery, PatchRoleRequest, PostRoleResponse, PostRoleRequest, DetailedRole, PutDefaultUserRequest, PutDefaultRoleRequest, GetDefaultRoleResponse, GetDefaultUserResponse, } from "./api_bindings"
+import { App, DeleteHostQuery, DeleteUserRequest, DetailedHost, DetailedUser, GetAppImageQuery, GetAppsQuery, GetAppsResponse, GetHostQuery, GetHostResponse, GetHostsResponse, GetUserQuery, GetUsersResponse, PatchUserRequest, PostCancelRequest, PostCancelResponse, PostLoginRequest, PostPairRequest, PostPairResponse1, PostPairResponse2, PostUserRequest, PostWakeUpRequest, PostHostRequest, PostHostResponse, UndetailedHost, PatchHostRequest, GetRolesResponse, GetRoleResponse, GetRoleQuery, DeleteRoleQuery, PatchRoleRequest, PostRoleResponse, PostRoleRequest, DetailedRole, PutDefaultUserRequest, PutDefaultRoleRequest, GetDefaultRoleResponse, GetDefaultUserResponse, HostError, } from "./api_bindings"
 import { showNotification } from "./component/notification"
 import { showMessage, showModal } from "./component/modal/index"
 import { ApiUserPasswordPrompt } from "./component/modal/login"
@@ -174,17 +174,30 @@ export class FetchError extends Error {
     }
 
     static create(type: "timeout", endpoint: string, method: string): Promise<FetchError>
-    static create(type: "failed", endpoint: string, method: string, response: Response, reason?: string): Promise<FetchError>
+    static create(type: "failed", endpoint: string, method: string, response: Response): Promise<FetchError>
     static create(type: "unknown", endpoint: string, method: string, error: Error): Promise<FetchError>
 
-    static async create(type: "timeout" | "failed" | "unknown", endpoint: string, method: string, responseOrError?: Response | any, reason?: string): Promise<FetchError> {
+    static async create(type: "timeout" | "failed" | "unknown", endpoint: string, method: string, responseOrError?: Response | any): Promise<FetchError> {
         if (type == "timeout") {
             return new FetchError(`failed to fetch ${method} at ${endpoint} because of timeout`)
         } else if (type == "failed") {
             const response = responseOrError as Response
             const text = await response.text()
 
-            return new FetchError(`failed to fetch ${method} at ${endpoint} with "${response.statusText}"(${response?.status}) ${text ? `and response ${text}` : ""} ${reason ? `because of ${reason}` : ""}`, response)
+            // 502 == BadGateway
+            // Is used when the host responds with an error
+            // -> Check for the error message and format it nicer
+            if (response.status == 502) {
+                try {
+                    const hostError = JSON.parse(text) as HostError
+
+                    return new FetchError(`failed to fetch ${method} at ${endpoint}: host error ${hostError.code}${hostError.reason ? `: ${hostError.reason}` : ""}`, response)
+                } catch (err) {
+                    console.info("check for host error failed", err)
+                }
+            }
+
+            return new FetchError(`failed to fetch ${method} at ${endpoint} with ${response?.status}${response.statusText ? `(${response.statusText})` : ""} ${text ? `and response ${text}` : ""}`, response)
         } else if (type == "unknown") {
             const error = responseOrError as Error
             return new FetchError(`failed to fetch ${method} at ${endpoint} because of ${error}`)
@@ -556,8 +569,7 @@ export async function apiWebRTCOffer(api: Api, offerSdp: string): Promise<WebRTC
 
     // 201 == Created
     if (response.status != 201) {
-        const reason = await response.text()
-        throw await FetchError.create("failed", ENDPOINT, POST, response, reason)
+        throw await FetchError.create("failed", ENDPOINT, POST, response)
     }
 
     // Get sdp

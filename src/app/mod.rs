@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::{
+    api::bindings::HostError,
     app::host::AppId,
     config::{Config, ForwardedHeaders},
     random_bytes,
@@ -14,6 +15,7 @@ use actix_web::{HttpResponse, ResponseError, body::BoxBody, http::StatusCode, we
 use futures::future::try_join_all;
 use futures_concurrency::future::RaceOk;
 use hex::FromHexError;
+use moonlight_common::types::error::Error as MoonlightError;
 use thiserror::Error;
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
@@ -99,7 +101,7 @@ pub enum AppError {
     #[error("io error: {0}")]
     Io(#[from] io::Error),
     #[error("moonlight error: {0}")]
-    Moonlight(#[from] moonlight_common::types::error::Error),
+    Moonlight(#[from] MoonlightError),
     #[error("failed to parse the given sdp: {0}")]
     WebRTCSdp(#[from] moonlight_common::webrtc::sdp::ParserError),
     #[error("webrtc: {0}")]
@@ -152,6 +154,16 @@ impl ResponseError for AppError {
             Self::BadRequest => HttpResponse::new(StatusCode::BAD_REQUEST),
             Self::WebRTCSdp(error) => HttpResponse::new(StatusCode::BAD_REQUEST)
                 .set_body(BoxBody::new(format!("{error}"))),
+            Self::Moonlight(MoonlightError::StatusCode { code, reason }) => {
+                HttpResponse::BadGateway().json(HostError {
+                    code: *code,
+                    reason: if reason.is_empty() {
+                        None
+                    } else {
+                        Some(reason.clone())
+                    },
+                })
+            }
             Self::Moonlight(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
             Self::WebRTC(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),
             Self::Io(_) => HttpResponse::new(StatusCode::INTERNAL_SERVER_ERROR),

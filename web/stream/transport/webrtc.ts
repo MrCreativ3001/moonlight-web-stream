@@ -362,8 +362,11 @@ export class WebRTCTransport implements Transport {
     }
 
     private lastTotalDecodeTime = 0
+    private lastTotalProcessingDelay = 0
     private lastFramesDecoded = 0
     async getStats(): Promise<Record<string, StatValue>> {
+        // See also https://rtcstats.com/kb/webrtc-stats-reference-page
+
         const out: Record<string, StatValue> = {}
 
         // Control Stream
@@ -371,8 +374,16 @@ export class WebRTCTransport implements Transport {
 
         const stats = await this.peer.getStats()
 
+        let selectedCandidatePairId = null
+
         for (const [_key, value] of stats) {
             console.debug(value)
+
+            if ("type" in value && value.type == "transport") {
+                if ("selectedCandidatePairId" in value) {
+                    selectedCandidatePairId = value.selectedCandidatePairId
+                }
+            }
 
             // Video Stream
             if ("type" in value && "kind" in value
@@ -380,27 +391,38 @@ export class WebRTCTransport implements Transport {
             ) {
                 out.resolution = `Width: ${value?.frameWidth}, Height: ${value?.frameHeight}`
 
+                // Frames
                 out.framesDecoded = value?.framesDecoded
                 out.framesDropped = value?.framesDropped
                 out.keyFramesDecoded = value?.keyFramesDecoded
+
+                // Packets / Transmission
+                out.networkJitterMs = value.jitter * 1000.0
 
                 out.packetsLost = value?.packetsLost
                 out.packetsReceived = value?.packetsReceived
 
                 out.nackCount = value?.nackCount
                 out.pliCount = value?.pliCount
-                out.firCount = value?.firCount
 
                 out.fecPacketsReceived = value?.fecPacketsReceived
 
+                // Processing of the packets / Decoding
                 if ("totalDecodeTime" in value && "framesDecoded" in value) {
                     out.decodeTimePerFrameMs = (value.totalDecodeTime - this.lastTotalDecodeTime) / (value.framesDecoded - this.lastFramesDecoded) * 1000.0
 
-                    this.lastFramesDecoded = value.framesDecoded
                     this.lastTotalDecodeTime = value.totalDecodeTime
                 }
+                if ("totalProcessingDelay" in value && "framesDecoded" in value) {
+                    out.totalProcessingDelayPerFrameMs = (value.totalProcessingDelay - this.lastTotalProcessingDelay) / (value.framesDecoded - this.lastFramesDecoded) * 1000.0
+
+                    this.lastTotalProcessingDelay = value.totalProcessingDelay
+                }
+                this.lastFramesDecoded = value.framesDecoded
 
                 out.currentFps = value?.framesPerSecond
+
+
             }
             if ("type" in value && "mimeType" in value && typeof value.mimeType == "string"
                 && value.type == "codec" && value.mimeType.startsWith("video/")
@@ -410,6 +432,15 @@ export class WebRTCTransport implements Transport {
             }
 
             // Audio Stream
+        }
+
+        for (const [_key, value] of stats) {
+            // ICE Candidate
+            if ("type" in value && value.type == "candidate-pair"
+                && value.id == selectedCandidatePairId
+            ) {
+                out.networkRttMs = value.currentRoundTripTime * 1000.0
+            }
         }
 
         return out

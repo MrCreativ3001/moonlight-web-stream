@@ -33,7 +33,7 @@
   "license": "GPL-3.0-or-later",
   "private": "true",
   "dependencies": {
-    "@ubjs/core": "0.31.0-6"
+    "@ubjs/core": "0.31.0-8"
   },
   "devDependencies": {
     "copy-webpack-plugin": "14.0.0",
@@ -42,7 +42,7 @@
     "style-loader": "4.0.0",
     "ts-loader": "9.6.2",
     "typescript": "5.9.3",
-    "uniffi-bindgen-react-native": "0.31.0-6",
+    "uniffi-bindgen-react-native": "0.31.0-8",
     "webpack": "5.111.1",
     "webpack-cli": "7.2.3"
   }

@@ -114,6 +114,7 @@ export class CanvasFrameDrawPipe extends BaseCanvasFrameDrawPipe implements Fram
         const h = frame.displayHeight
         this.base.setCanvasSize(w, h)
 
+        context.imageSmoothingEnabled = false
         context.clearRect(0, 0, w, h)
         context.drawImage(frame, 0, 0, w, h)
 

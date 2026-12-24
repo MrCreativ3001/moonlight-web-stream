@@ -452,7 +452,7 @@ async fn ws_loop(
                                 if ws_sender.send(WsData::Bytes(bytes)).is_err() {
                                     warn!(packet = ?packet, "failed to relay control packet");
                                 } else {
-                                    wait_for_ws_close(&ws_sender, &mut ws_receiver).await;
+                                    wait_for_ws_close(ws_sender, &mut ws_receiver).await;
                                 }
                             }
                             return Ok(());

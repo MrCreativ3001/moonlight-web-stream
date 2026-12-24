@@ -266,6 +266,7 @@ export class WebSocketTransport implements Transport {
     async close(): Promise<void> {
         this.ws.close()
         if (!this.dispatchedClosed && this.onclose) {
+            this.dispatchedClosed = true
             if (this.wasConnected) {
                 this.onclose("failed")
             } else {

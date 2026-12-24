@@ -349,7 +349,7 @@ class ViewerApp implements Component {
             } else {
                 // This dispatches a log line as fatal
                 const event: InfoEvent = new CustomEvent("stream-info", {
-                    detail: { type: "addDebugLine", line: data.message ?? "The stream closed with an ungracefully!", additional: { type: "fatal" } }
+                    detail: { type: "addDebugLine", line: data.message ?? "The stream closed with an ungracefully!", additional: { type: "fatalDescription" } }
                 })
                 this.connectionInfoModal.onInfo(event)
             }

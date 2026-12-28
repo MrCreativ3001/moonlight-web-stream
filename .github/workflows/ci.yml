@@ -80,6 +80,14 @@ jobs:
           name: moonlight-web-static
           path: dist/
 
+      # Upload the generated uniffi/WASM bindings
+      - name: Upload uniffi bindings artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: moonlight-web-uniffi
+          path: web/uniffi/
+          if-no-files-found: error
+
   build:
     needs: [test, build-web]
     strategy:
@@ -160,11 +168,21 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
     - build
+    - build-web
   
     outputs:
       upload_url: ${{ steps.release.outputs.upload_url }}
   
     steps:
+      - name: Download uniffi bindings artifact
+        uses: actions/download-artifact@v5
+        with:
+          name: moonlight-web-uniffi
+          path: uniffi
+
+      - name: Archive uniffi bindings
+        run: tar -czf moonlight-web-uniffi-bindings.tar.gz uniffi
+
       - name: Create release
         id: release
         uses: softprops/action-gh-release@v2
@@ -172,6 +190,7 @@ jobs:
           generate_release_notes: true
           draft: false
           prerelease: ${{ contains(github.ref_name, '-prerelease') }}
+          files: moonlight-web-uniffi-bindings.tar.gz
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 

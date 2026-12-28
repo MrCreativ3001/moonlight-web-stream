@@ -118,6 +118,14 @@ export class StreamInput {
     private pressedKeys: Set<number> = new Set()
 
     onKeyDown(event: KeyboardEvent) {
+        // Some browsers report AltGraph on the character without a separate
+        // modifier keydown. Keep physical chords on the normal key path.
+        if (this.pressedKeys.size === 0 && !event.metaKey && !event.isComposing &&
+            event.getModifierState("AltGraph") && [...event.key].length === 1) {
+            this.sendText(event.key)
+            return
+        }
+
         this.sendKeyEvent(true, event)
     }
     onKeyUp(event: KeyboardEvent) {
